@@ -12,6 +12,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/utils/external_url.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -1180,7 +1181,7 @@ class _BoardStageState extends State<BoardStage> {
       final hasNonDefault = showTokens || _showArchived;
       return Semantics(
         container: true,
-        child: SaPopover(
+        child: AccessiblePopover(
           alignEnd: true,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           contentBuilder: (popoverCtx, close) => StatefulBuilder(
@@ -1256,36 +1257,41 @@ class _BoardStageState extends State<BoardStage> {
               );
             },
           ),
-          triggerBuilder: (btnCtx, _, toggle) => AppTooltip(
-            message: '显示偏好',
-            child: FocusableInteractiveControl(
-              key: const Key('shell.board.viewOptionsButton'),
-              semanticLabel: '显示偏好',
-              borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-              onTap: toggle,
-              builder: (_, hovered, focused) => SaAnimatedSurface(
-                baseColor: sa.surface,
-                color: hasNonDefault
-                    ? sa.surfaceContainerHigh
-                    : (hovered ? sa.surfaceContainerHigh : sa.surfaceContainer),
-                borderColor: focused
-                    ? sa.outline
-                    : (hasNonDefault ? sa.outline : sa.outlineVariant),
-                borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
-                width: 30,
-                height: 30,
-                child: Center(
-                  child: Icon(
-                    LucideIcons.slidersHorizontal,
-                    size: 14,
-                    color: hasNonDefault || hovered
-                        ? sa.onSurface
-                        : sa.onSurfaceVariant,
+          triggerBuilder: (btnCtx, expanded, triggerFocusNode, toggle) =>
+              AppTooltip(
+                message: '显示偏好',
+                child: FocusableInteractiveControl(
+                  key: const Key('shell.board.viewOptionsButton'),
+                  focusNode: triggerFocusNode,
+                  expanded: expanded,
+                  semanticLabel: '显示偏好',
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  onTap: toggle,
+                  builder: (_, hovered, focused) => SaAnimatedSurface(
+                    baseColor: sa.surface,
+                    color: hasNonDefault
+                        ? sa.surfaceContainerHigh
+                        : (hovered
+                              ? sa.surfaceContainerHigh
+                              : sa.surfaceContainer),
+                    borderColor: focused
+                        ? sa.outline
+                        : (hasNonDefault ? sa.outline : sa.outlineVariant),
+                    borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                    width: 30,
+                    height: 30,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.slidersHorizontal,
+                        size: 14,
+                        color: hasNonDefault || hovered
+                            ? sa.onSurface
+                            : sa.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
         ),
       );
     }

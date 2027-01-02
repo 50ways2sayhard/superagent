@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -794,6 +796,103 @@ void main() {
       expect(acted, isTrue);
       expect(find.text('删除'), findsNothing);
     });
+
+    testWidgets(
+      'SaMenu restores trigger focus on Escape, notifies controller.isOpen, and does not steal focus on outside tap',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final controller = SaPopoverController();
+        final triggerFocus = FocusNode();
+        final openStates = <bool>[];
+        controller.addListener(() => openStates.add(controller.isOpen));
+        try {
+          await tester.pumpWidget(
+            TapRegionSurface(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: SaTheme.fromBrightness(
+                  brightness: Brightness.dark,
+                  child: Overlay(
+                    initialEntries: <OverlayEntry>[
+                      OverlayEntry(
+                        builder: (context) => Stack(
+                          children: [
+                            Positioned(
+                              top: 8,
+                              left: 8,
+                              child: SaButton(
+                                key: const Key('outside.target'),
+                                label: '外部',
+                                onPressed: () {},
+                              ),
+                            ),
+                            Center(
+                              child: SaMenu(
+                                controller: controller,
+                                triggerFocusNode: triggerFocus,
+                                reducedMotionOverride: true,
+                                entries: <SaMenuEntry>[
+                                  SaMenuItem(label: '项目一', onSelected: () {}),
+                                ],
+                                triggerBuilder: (_, isOpen, toggle) => SaButton(
+                                  key: const Key('menu.trigger'),
+                                  focusNode: triggerFocus,
+                                  expanded: isOpen,
+                                  label: '打开菜单',
+                                  onPressed: toggle,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          expect(controller.isOpen, isFalse);
+          final closedSemantics = tester.getSemantics(
+            find.byKey(const Key('menu.trigger')),
+          );
+          expect(closedSemantics.flagsCollection.isExpanded, Tristate.isFalse);
+
+          await tester.tap(find.byKey(const Key('menu.trigger')));
+          await tester.pumpAndSettle();
+          expect(controller.isOpen, isTrue);
+          expect(find.text('项目一'), findsOneWidget);
+          final openSemantics = tester.getSemantics(
+            find.byKey(const Key('menu.trigger')),
+          );
+          expect(openSemantics.flagsCollection.isExpanded, Tristate.isTrue);
+
+          // Escape closes menu and restores keyboard focus to triggerFocus.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(controller.isOpen, isFalse);
+          expect(find.text('项目一'), findsNothing);
+          expect(triggerFocus.hasFocus, isTrue);
+          expect(openStates, <bool>[true, false]);
+
+          // Open again, then tap outside: closes without forcing focus onto trigger.
+          await tester.tap(find.byKey(const Key('menu.trigger')));
+          await tester.pumpAndSettle();
+          expect(controller.isOpen, isTrue);
+          triggerFocus.unfocus();
+          await tester.pump();
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pumpAndSettle();
+          expect(controller.isOpen, isFalse);
+          expect(triggerFocus.hasFocus, isFalse);
+        } finally {
+          controller.dispose();
+          triggerFocus.dispose();
+          semantics.dispose();
+        }
+      },
+    );
 
     testWidgets('showSaDialog returns confirm result', (tester) async {
       bool? result;

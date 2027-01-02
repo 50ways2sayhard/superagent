@@ -6,6 +6,7 @@ import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -285,7 +286,7 @@ class _McpStageState extends State<McpStage>
                   )
                 : null,
             overflowMenu: isAdmin
-                ? SaMenu(
+                ? AccessiblePopoverMenu(
                     alignEnd: true,
                     popupGap: 4,
                     entriesBuilder: (_) => <SaMenuEntry>[
@@ -311,14 +312,17 @@ class _McpStageState extends State<McpStage>
                           onSelected: () => _handleDisableAll(context, mcps),
                         ),
                     ],
-                    triggerBuilder: (ctx, _, toggle) => AppIconButton(
-                      key: const Key('shell.mcps.moreMenu'),
-                      semanticLabel: '更多操作',
-                      variant: SaButtonVariant.ghost,
-                      size: SaButtonSize.xs,
-                      onPress: toggle,
-                      child: const Icon(LucideIcons.ellipsis, size: 16),
-                    ),
+                    triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                        AppIconButton(
+                          key: const Key('shell.mcps.moreMenu'),
+                          focusNode: triggerFocusNode,
+                          expanded: expanded,
+                          semanticLabel: '更多操作',
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
+                          onPress: toggle,
+                          child: const Icon(LucideIcons.ellipsis, size: 16),
+                        ),
                   )
                 : null,
           ),

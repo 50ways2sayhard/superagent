@@ -17,6 +17,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/image_picker.dart';
 import '../../../../core/platform/pasteboard_images.dart';
@@ -902,6 +903,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     debugLabel: 'shell.composerFieldContainer',
   );
   final SaPopoverController _attachPopoverController = SaPopoverController();
+  final FocusNode _attachTriggerFocusNode = FocusNode(
+    debugLabel: 'shell.composer.attachMenuButton',
+  );
   final ScrollController _mentionScrollController = ScrollController();
   final Map<String, GlobalKey> _mentionItemKeys = {};
   ProjectMentionQuery? _activeMention;
@@ -1202,6 +1206,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _mentionItemKeys.clear();
     _mentionScrollController.dispose();
     _attachPopoverController.dispose();
+    _attachTriggerFocusNode.dispose();
     _composerFocus.dispose();
     super.dispose();
   }
@@ -3259,12 +3264,13 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   ),
                   onSelect: _selectComposerMention,
                 ),
-              SaMenu(
+              AccessiblePopoverMenu(
                 controller: _attachPopoverController,
+                childFocusNode: _attachTriggerFocusNode,
                 alignEnd: false,
                 popupGap: 8,
                 entriesBuilder: (_) => _attachMenuItems(),
-                triggerBuilder: (_, isAttachMenuOpen, _) => Column(
+                triggerBuilder: (_, _, _, _) => Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -3545,43 +3551,59 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                   crossAxisAlignment:
                                                       CrossAxisAlignment.center,
                                                   children: [
-                                                    AppIconButton.compact(
-                                                      key: const Key(
-                                                        'shell.composer.attachMenuButton',
-                                                      ),
-                                                      semanticLabel:
-                                                          '插入图片、文件或 @提及',
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            AppVisualTokens
-                                                                .radiusFull,
+                                                    AccessiblePopoverTrigger(
+                                                      controller:
+                                                          _attachPopoverController,
+                                                      focusNode:
+                                                          _attachTriggerFocusNode,
+                                                      builder:
+                                                          (
+                                                            context,
+                                                            isAttachMenuOpen,
+                                                            attachFocusNode,
+                                                            toggleAttachMenu,
+                                                          ) => AppIconButton.compact(
+                                                            key: const Key(
+                                                              'shell.composer.attachMenuButton',
+                                                            ),
+                                                            focusNode:
+                                                                attachFocusNode,
+                                                            expanded:
+                                                                isAttachMenuOpen,
+                                                            semanticLabel:
+                                                                '插入图片、文件或 @提及',
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  AppVisualTokens
+                                                                      .radiusFull,
+                                                                ),
+                                                            constraints:
+                                                                const BoxConstraints.tightFor(
+                                                                  width: 32,
+                                                                  height: 32,
+                                                                ),
+                                                            padding:
+                                                                EdgeInsets.zero,
+                                                            onPress: sending
+                                                                ? null
+                                                                : () {
+                                                                    if (!isAttachMenuOpen) {
+                                                                      widget
+                                                                          .onOverlayOpened
+                                                                          ?.call();
+                                                                    }
+                                                                    toggleAttachMenu();
+                                                                  },
+                                                            child: Icon(
+                                                              LucideIcons.plus,
+                                                              size: 18,
+                                                              color: sending
+                                                                  ? tokens
+                                                                        .textTertiary
+                                                                  : tokens
+                                                                        .textSecondary,
+                                                            ),
                                                           ),
-                                                      constraints:
-                                                          const BoxConstraints.tightFor(
-                                                            width: 32,
-                                                            height: 32,
-                                                          ),
-                                                      padding: EdgeInsets.zero,
-                                                      onPress: sending
-                                                          ? null
-                                                          : () {
-                                                              if (!isAttachMenuOpen) {
-                                                                widget
-                                                                    .onOverlayOpened
-                                                                    ?.call();
-                                                              }
-                                                              _attachPopoverController
-                                                                  .toggle();
-                                                            },
-                                                      child: Icon(
-                                                        LucideIcons.plus,
-                                                        size: 18,
-                                                        color: sending
-                                                            ? tokens
-                                                                  .textTertiary
-                                                            : tokens
-                                                                  .textSecondary,
-                                                      ),
                                                     ),
                                                     if (widget
                                                             .onSubmitOverride ==

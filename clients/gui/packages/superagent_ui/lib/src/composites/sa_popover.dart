@@ -57,21 +57,38 @@ class SaPopoverController extends ChangeNotifier {
   VoidCallback? _open;
   VoidCallback? _close;
   VoidCallback? _toggle;
+  bool _isOpen = false;
+
+  /// Whether the attached popover or menu is currently open.
+  bool get isOpen => _isOpen;
 
   void show() => _open?.call();
   void hide() => _close?.call();
   void toggle() => _toggle?.call();
 
-  void _attach(VoidCallback open, VoidCallback close, VoidCallback toggle) {
+  void _attach(
+    VoidCallback open,
+    VoidCallback close,
+    VoidCallback toggle, {
+    required bool isOpen,
+  }) {
     _open = open;
     _close = close;
     _toggle = toggle;
+    _isOpen = isOpen;
+  }
+
+  void _setOpen(bool value) {
+    if (_isOpen == value) return;
+    _isOpen = value;
+    notifyListeners();
   }
 
   void _detach() {
     _open = null;
     _close = null;
     _toggle = null;
+    _isOpen = false;
   }
 }
 
@@ -84,6 +101,7 @@ class SaPopover extends StatefulWidget {
     required this.triggerBuilder,
     required this.contentBuilder,
     this.controller,
+    this.triggerFocusNode,
     this.alignEnd = true,
     this.popupGap = 6,
     this.minWidth = 188,
@@ -99,6 +117,12 @@ class SaPopover extends StatefulWidget {
   final Widget Function(BuildContext context, VoidCallback close)
   contentBuilder;
   final SaPopoverController? controller;
+
+  /// Optional focus node attached to the trigger control. When provided,
+  /// dismissing the popover with Escape restores keyboard focus to this node
+  /// before the overlay portal detaches (pointer-only outside taps do not
+  /// steal focus).
+  final FocusNode? triggerFocusNode;
   final bool alignEnd;
   final double popupGap;
   final double minWidth;
@@ -158,7 +182,7 @@ class _SaPopoverState extends State<SaPopover>
   @override
   void initState() {
     super.initState();
-    widget.controller?._attach(_open, _close, _toggle);
+    widget.controller?._attach(_open, _close, _toggle, isOpen: _isOpen);
   }
 
   @override
@@ -166,7 +190,7 @@ class _SaPopoverState extends State<SaPopover>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?._detach();
-      widget.controller?._attach(_open, _close, _toggle);
+      widget.controller?._attach(_open, _close, _toggle, isOpen: _isOpen);
     }
   }
 
@@ -175,6 +199,7 @@ class _SaPopoverState extends State<SaPopover>
     _measure();
     _syncDurations();
     setState(() => _isOpen = true);
+    widget.controller?._setOpen(true);
     if (!_overlayCtrl.isShowing) _overlayCtrl.show();
     _anim.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,10 +207,19 @@ class _SaPopoverState extends State<SaPopover>
     });
   }
 
-  void _close() {
+  void _close({bool restoreFocus = false}) {
     if (!mounted) return;
+    if (restoreFocus) {
+      final node = widget.triggerFocusNode;
+      if (node != null && node.canRequestFocus) {
+        node.requestFocus();
+      }
+    } else if (_overlayFocus.hasFocus) {
+      _overlayFocus.unfocus(disposition: UnfocusDisposition.scope);
+    }
     _syncDurations();
     if (_isOpen) setState(() => _isOpen = false);
+    widget.controller?._setOpen(false);
     if (_overlayCtrl.isShowing) {
       if (_anim.status == AnimationStatus.dismissed) {
         _overlayCtrl.hide();
@@ -278,7 +312,7 @@ class _SaPopoverState extends State<SaPopover>
               onKeyEvent: (_, event) {
                 if (event is KeyDownEvent &&
                     event.logicalKey == LogicalKeyboardKey.escape) {
-                  _close();
+                  _close(restoreFocus: true);
                   return KeyEventResult.handled;
                 }
                 return KeyEventResult.ignored;
@@ -349,6 +383,7 @@ class SaMenu extends StatelessWidget {
     this.entriesBuilder,
     required this.triggerBuilder,
     this.controller,
+    this.triggerFocusNode,
     this.alignEnd = true,
     this.popupGap = 6,
     this.minWidth = 200,
@@ -364,6 +399,7 @@ class SaMenu extends StatelessWidget {
   final Widget Function(BuildContext context, bool isOpen, VoidCallback toggle)
   triggerBuilder;
   final SaPopoverController? controller;
+  final FocusNode? triggerFocusNode;
   final bool alignEnd;
   final double popupGap;
   final double minWidth;
@@ -374,6 +410,7 @@ class SaMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return SaPopover(
       controller: controller,
+      triggerFocusNode: triggerFocusNode,
       alignEnd: alignEnd,
       popupGap: popupGap,
       minWidth: minWidth,
@@ -444,10 +481,6 @@ class _SaMenuListState extends State<_SaMenuList> {
           final item = actions[_activeIndex];
           widget.onClose();
           item.onSelected();
-          return KeyEventResult.handled;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.escape) {
-          widget.onClose();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
