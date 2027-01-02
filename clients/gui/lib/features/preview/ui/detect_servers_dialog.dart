@@ -109,7 +109,11 @@ class _EditableServerEntry {
     );
   }
 
+  bool _disposed = false;
+
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     nameController.dispose();
     portController.dispose();
     cwdController.dispose();
@@ -130,6 +134,7 @@ class _DetectServersDialogBody extends StatefulWidget {
 
 class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
   final List<_EditableServerEntry> _entries = [];
+  final List<_EditableServerEntry> _pendingDispose = [];
   int _nextId = 0;
   String? _validationError;
 
@@ -149,6 +154,10 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
     for (final entry in _entries) {
       entry.dispose();
     }
+    for (final entry in _pendingDispose) {
+      entry.dispose();
+    }
+    _pendingDispose.clear();
     super.dispose();
   }
 
@@ -194,10 +203,15 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
   }
 
   void _removeEntry(int index) {
-    final removed = _entries.removeAt(index);
-    removed.dispose();
+    final removed = _entries[index];
     setState(() {
+      _entries.removeAt(index);
       _validationError = null;
+    });
+    _pendingDispose.add(removed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingDispose.remove(removed);
+      removed.dispose();
     });
   }
 
@@ -707,12 +721,15 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
   }
 }
 
-/// Explicit confirmation dialog before running a newly configured dev server
-/// command for the first time.
+/// Explicit confirmation dialog before running a newly configured or modified
+/// dev server command (for initial start or restart).
 Future<bool> showConfirmStartServerDialog(
   BuildContext context, {
   required PreviewServerStateView server,
+  bool isRestart = false,
 }) async {
+  final sortedEnv = server.env.entries.toList()
+    ..sort((a, b) => a.key.compareTo(b.key));
   final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (dialogCtx) => SaDialog.custom(
@@ -722,7 +739,7 @@ Future<bool> showConfirmStartServerDialog(
         maxWidth: 420,
         maxHeight: 560,
       ),
-      semanticLabel: '确认启动开发服务',
+      semanticLabel: isRestart ? '确认重启开发服务' : '确认启动开发服务',
       namesRoute: true,
       child: Builder(
         builder: (ctx) {
@@ -737,7 +754,9 @@ Future<bool> showConfirmStartServerDialog(
                 SemanticHeading(
                   level: 2,
                   child: Text(
-                    '首次启动开发服务「${server.name}」',
+                    isRestart
+                        ? '确认重启开发服务「${server.name}」'
+                        : '首次启动开发服务「${server.name}」',
                     style: theme.typography.body.md.copyWith(
                       fontWeight: FontWeight.w600,
                       color: tokens.textPrimary,
@@ -746,7 +765,9 @@ Future<bool> showConfirmStartServerDialog(
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Hub 将在工作区目录运行以下本地命令，并在停止或 Hub 关闭时自动回收整个进程组：',
+                  isRestart
+                      ? '该服务的命令或环境变量尚未确认或已变更。确认后 Hub 将重启该本地开发服务进程，并在停止或 Hub 关闭时自动回收整个进程组：'
+                      : 'Hub 将在工作区目录运行以下本地命令，并在停止或 Hub 关闭时自动回收整个进程组：',
                   style: theme.typography.body.xs.copyWith(
                     color: tokens.textSecondary,
                     height: 1.45,
@@ -780,6 +801,16 @@ Future<bool> showConfirmStartServerDialog(
                           color: tokens.textSecondary,
                         ),
                       ),
+                      if (sortedEnv.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '环境变量：${sortedEnv.map((e) => '${e.key}=${e.value}').join(', ')}',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -790,7 +821,11 @@ Future<bool> showConfirmStartServerDialog(
                   runSpacing: 8,
                   children: [
                     SaButton.custom(
-                      key: const Key('preview.startConfirmDialog.cancel'),
+                      key: Key(
+                        isRestart
+                            ? 'preview.restartConfirmDialog.cancel'
+                            : 'preview.startConfirmDialog.cancel',
+                      ),
                       variant: SaButtonVariant.outline,
                       size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
@@ -798,11 +833,15 @@ Future<bool> showConfirmStartServerDialog(
                       child: const Text('取消'),
                     ),
                     SaButton.custom(
-                      key: const Key('preview.startConfirmDialog.confirm'),
+                      key: Key(
+                        isRestart
+                            ? 'preview.restartConfirmDialog.confirm'
+                            : 'preview.startConfirmDialog.confirm',
+                      ),
                       size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
                       onPressed: () => Navigator.of(ctx).pop(true),
-                      child: const Text('确认启动'),
+                      child: Text(isRestart ? '确认重启' : '确认启动'),
                     ),
                   ],
                 ),

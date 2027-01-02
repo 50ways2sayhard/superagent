@@ -45,6 +45,34 @@ function isInsideRoot(root: string, candidate: string): boolean {
   )
 }
 
+export function formatLaunchFsError(err: unknown, subject = '.superagent/launch.json'): string {
+  const code = (err as NodeJS.ErrnoException)?.code
+  switch (code) {
+    case 'EACCES':
+    case 'EPERM':
+      return `Permission denied while accessing ${subject}`
+    case 'ENOENT':
+      return `${subject} does not exist`
+    case 'ENOTDIR':
+      return `Invalid directory path while accessing ${subject}`
+    case 'EISDIR':
+      return `${subject} is a directory`
+    case 'ELOOP':
+      return `${subject} must not be a symbolic link`
+    case 'EMFILE':
+    case 'ENFILE':
+      return `Too many open files while accessing ${subject}`
+    case 'ENAMETOOLONG':
+      return `Path name is too long for ${subject}`
+    case 'EROFS':
+      return `Filesystem is read-only while accessing ${subject}`
+    case 'ENOSPC':
+      return `No space left on device while accessing ${subject}`
+    default:
+      return code ? `Failed to access ${subject} (${code})` : `Failed to access ${subject}`
+  }
+}
+
 async function resolveRealPathOrAncestor(
   targetPath: string,
 ): Promise<{ ok: true; realPath: string } | { ok: false; error: string }> {
@@ -71,7 +99,7 @@ async function resolveRealPathOrAncestor(
       } else if (code !== 'ENOTDIR') {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: formatLaunchFsError(err, 'workspace path'),
         }
       }
       const parent = dirname(current)
@@ -104,7 +132,7 @@ export async function resolveConfinedCwd(
     } catch (err) {
       return {
         ok: false,
-        error: `workspace root is not accessible: ${err instanceof Error ? err.message : String(err)}`,
+        error: formatLaunchFsError(err, 'workspace root'),
       }
     }
   } else {
@@ -144,7 +172,7 @@ export async function resolveConfinedCwd(
         }
         return {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: formatLaunchFsError(err, 'working directory'),
         }
       }
     }
@@ -157,7 +185,7 @@ export async function resolveConfinedCwd(
     } catch (err) {
       return {
         ok: false,
-        error: `working directory is not accessible: ${err instanceof Error ? err.message : String(err)}`,
+        error: formatLaunchFsError(err, 'working directory'),
       }
     }
   } else {
@@ -202,7 +230,7 @@ export async function assertSafeLaunchConfigPath(
     return {
       ok: false,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLaunchFsError(err, '.superagent'),
     }
   }
 
@@ -220,7 +248,7 @@ export async function assertSafeLaunchConfigPath(
     return {
       ok: false,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLaunchFsError(err, '.superagent'),
     }
   }
   if (!isInsideRoot(realRoot, realDir)) {
@@ -238,7 +266,7 @@ export async function assertSafeLaunchConfigPath(
     return {
       ok: false,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLaunchFsError(err, '.superagent/launch.json'),
     }
   }
 
@@ -256,7 +284,7 @@ export async function assertSafeLaunchConfigPath(
     return {
       ok: false,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLaunchFsError(err, '.superagent/launch.json'),
     }
   }
   if (!isInsideRoot(realRoot, realFile)) {
@@ -401,18 +429,26 @@ export async function parseLaunchConfigText(
   | { exists: true; configPath: string; config: LaunchConfigFile }
   | { exists: true; configPath: string; error: string }
 > {
+  let raw: unknown
   try {
-    const raw = JSON.parse(rawText)
-    const validated = await validateLaunchConfig(raw, workspaceRoot)
-    if (!validated.ok) return { exists: true, configPath, error: validated.error }
-    return { exists: true, configPath, config: validated.config }
+    raw = JSON.parse(rawText)
   } catch (err) {
+    if (err instanceof SyntaxError) {
+      return {
+        exists: true,
+        configPath,
+        error: 'Invalid JSON syntax in .superagent/launch.json',
+      }
+    }
     return {
       exists: true,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: 'Failed to parse .superagent/launch.json',
     }
   }
+  const validated = await validateLaunchConfig(raw, workspaceRoot)
+  if (!validated.ok) return { exists: true, configPath, error: validated.error }
+  return { exists: true, configPath, config: validated.config }
 }
 
 export async function readLaunchConfig(
@@ -451,7 +487,7 @@ export async function readLaunchConfig(
     return {
       exists: true,
       configPath,
-      error: err instanceof Error ? err.message : String(err),
+      error: formatLaunchFsError(err, '.superagent/launch.json'),
     }
   } finally {
     if (fh) {
@@ -492,7 +528,7 @@ export async function writeLaunchConfig(
     if (code === 'ELOOP') {
       return { ok: false, error: '.superagent/launch.json must not be a symbolic link' }
     }
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: formatLaunchFsError(err, '.superagent/launch.json') }
   } finally {
     if (fh) {
       await fh.close().catch(() => {})
@@ -701,18 +737,28 @@ const SUBDIR_CANDIDATES: ReadonlyArray<{ rel: string; name: string }> = [
 
 const MONOREPO_ROOT_DIRS = ['apps', 'packages', 'services'] as const
 const IGNORED_SCAN_DIRS = new Set(['node_modules', '.git', 'build', 'dist'])
+const MAX_MONOREPO_CANDIDATES_PER_ROOT = 32
+const MAX_MONOREPO_CANDIDATES = 64
+const DETECT_SCAN_CONCURRENCY = 8
 
 async function listMonorepoCandidates(
   root: string,
+  realRoot: string,
 ): Promise<Array<{ dir: string; preferredName?: string }>> {
   const perRoot = await Promise.all(
     MONOREPO_ROOT_DIRS.map(async (parentRel) => {
       const parentDir = join(root, parentRel)
       try {
+        const parentStat = await lstat(parentDir)
+        if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) return []
+        const realParent = await realpath(parentDir)
+        if (!isInsideRoot(realRoot, realParent)) return []
+
         const entries = await readdir(parentDir, { withFileTypes: true })
         entries.sort((a, b) => a.name.localeCompare(b.name))
         const found: Array<{ dir: string; preferredName?: string }> = []
         for (const entry of entries) {
+          if (found.length >= MAX_MONOREPO_CANDIDATES_PER_ROOT) break
           if (!entry.isDirectory() || entry.isSymbolicLink()) continue
           if (IGNORED_SCAN_DIRS.has(entry.name)) continue
           found.push({ dir: join(parentDir, entry.name) })
@@ -723,7 +769,25 @@ async function listMonorepoCandidates(
       }
     }),
   )
-  return perRoot.flat()
+  return perRoot.flat().slice(0, MAX_MONOREPO_CANDIDATES)
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      results[idx] = await worker(items[idx]!)
+    }
+  }
+  const workerCount = Math.min(limit, items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+  return results
 }
 
 /**
@@ -733,7 +797,12 @@ async function listMonorepoCandidates(
  */
 export async function detectLaunchServers(workspaceRoot: string): Promise<DetectedLaunchServer[]> {
   const root = resolve(workspaceRoot)
-  if (!(await pathExists(root))) return []
+  let realRoot: string
+  try {
+    realRoot = await realpath(root)
+  } catch {
+    return []
+  }
 
   const results: DetectedLaunchServer[] = []
   const usedNames = new Set<string>()
@@ -756,7 +825,7 @@ export async function detectLaunchServers(workspaceRoot: string): Promise<Detect
     results.push({ ...entry, name, port, url })
   }
 
-  const monorepoCandidates = await listMonorepoCandidates(root)
+  const monorepoCandidates = await listMonorepoCandidates(root, realRoot)
   const seenDirs = new Set<string>([root])
   const targets: Array<{ dir: string; preferredName?: string }> = [{ dir: root }]
 
@@ -773,11 +842,18 @@ export async function detectLaunchServers(workspaceRoot: string): Promise<Detect
     targets.push({ dir, preferredName: cand.preferredName })
   }
 
-  const candidateEntries = await Promise.all(
-    targets.map(async (target) => {
-      if (target.dir !== root && !(await pathExists(target.dir))) return null
+  const candidateEntries = await mapWithConcurrency(
+    targets,
+    DETECT_SCAN_CONCURRENCY,
+    async (target) => {
+      if (target.dir !== root) {
+        const confined = await resolveConfinedCwd(root, relative(root, target.dir), {
+          requireExisting: true,
+        })
+        if (!confined.ok) return null
+      }
       return detectInDirectory(root, target.dir, target.preferredName)
-    }),
+    },
   )
 
   for (const entry of candidateEntries) {

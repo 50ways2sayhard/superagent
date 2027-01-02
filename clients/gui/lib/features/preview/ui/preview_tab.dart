@@ -177,12 +177,62 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
 
   Future<void> _handleStartServer(PreviewServerStateView server) async {
     final cubit = context.read<PreviewCubit>();
-    var confirmed = server.approved;
-    if (!confirmed) {
-      confirmed = await showConfirmStartServerDialog(context, server: server);
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+      );
       if (!mounted || !confirmed) return;
+      await cubit.startServer(server.name, confirmed: true);
+      return;
     }
-    await cubit.startServer(server.name, confirmed: confirmed);
+    final outcome = await cubit.startServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.startServer(server.name, confirmed: true);
+  }
+
+  Future<void> _handleRestartServer(PreviewServerStateView server) async {
+    final cubit = context.read<PreviewCubit>();
+    if (!server.approved) {
+      final confirmed = await showConfirmStartServerDialog(
+        context,
+        server: server,
+        isRestart: true,
+      );
+      if (!mounted || !confirmed) return;
+      await cubit.restartServer(server.name, confirmed: true);
+      return;
+    }
+    final outcome = await cubit.restartServer(server.name, confirmed: false);
+    if (!mounted ||
+        outcome != PreviewServerActionOutcome.confirmationRequired) {
+      return;
+    }
+    await cubit.refresh(silent: true);
+    if (!mounted) return;
+    final latest =
+        cubit.state.servers.where((s) => s.name == server.name).firstOrNull ??
+        server;
+    final reconfirmed = await showConfirmStartServerDialog(
+      context,
+      server: latest,
+      isRestart: true,
+    );
+    if (!mounted || !reconfirmed) return;
+    await cubit.restartServer(server.name, confirmed: true);
   }
 
   String _viewportHeaderLabel(PreviewViewportPreset preset) {
@@ -484,7 +534,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       onSelectServer: cubit.selectServer,
       onStartServer: _handleStartServer,
       onStopServer: (s) => cubit.stopServer(s.name),
-      onRestartServer: (s) => cubit.restartServer(s.name),
+      onRestartServer: _handleRestartServer,
       onDetectServers: _handleDetectServers,
       onEditLaunchJson:
           (state.workspace?.configPath.isNotEmpty ?? false) &&
@@ -1034,7 +1084,8 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                         ),
                       ),
                     ),
-                    if (state.workspace!.configPath.isNotEmpty &&
+                    if (isAdmin &&
+                        state.workspace!.configPath.isNotEmpty &&
                         widget.onOpenFile != null) ...[
                       const SizedBox(width: 10),
                       SaButton.custom(

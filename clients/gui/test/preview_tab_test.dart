@@ -1263,6 +1263,135 @@ void main() {
     },
   );
 
+  testWidgets(
+    'PreviewTab restart prompts for confirmation when unapproved or when Hub returns CONFIRMATION_REQUIRED after env change',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          servers: [
+            PreviewServerStateView(
+              name: 'web',
+              framework: 'vite',
+              command: 'npm run dev',
+              cwd: '.',
+              port: 3000,
+              url: 'http://localhost:3000',
+              env: {'API_URL': 'http://localhost:4000'},
+              status: 'running',
+              pid: 1234,
+              approved: false,
+            ),
+          ],
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-restart-confirm',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Known unapproved server: clicking Restart opens confirmation dialog showing env.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:4000'),
+        findsOneWidget,
+      );
+
+      // Cancelling does not call preview/restart.
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/restart:')),
+        isEmpty,
+      );
+
+      // Confirming calls preview/restart with confirmed: true.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+
+      // 2. Stale local state: GUI thinks server is approved, but launch.json env changed on disk.
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/web',
+        configPath: '/repo/web/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: true,
+        servers: [
+          PreviewServerStateView(
+            name: 'web',
+            framework: 'vite',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 3000,
+            url: 'http://localhost:3000',
+            env: {'API_URL': 'http://localhost:9999'},
+            status: 'running',
+            pid: 4243,
+            approved: false,
+          ),
+        ],
+      );
+
+      transport.calls.clear();
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      // First call sent confirmed: false, received CONFIRMATION_REQUIRED, refreshed, and opened dialog with updated env.
+      expect(transport.calls, contains('preview/restart:web:false'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:9999'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+    },
+  );
+
   testWidgets('CopyButton evaluates textBuilder lazily only when tapped', (
     tester,
   ) async {
@@ -2173,4 +2302,146 @@ void main() {
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
     },
   );
+
+  testWidgets(
+    'DetectServersDialog removes a server row without TextEditingController use-after-dispose error',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/delete-row',
+          configPath: '/repo/delete-row/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: false,
+          servers: [],
+        ),
+      );
+      addTearDown(conn.close);
+
+      transport.nextPreviewDetectResult = const PreviewDetectResultView(
+        workspaceRoot: '/repo/delete-row',
+        hasConfig: false,
+        detected: [
+          LaunchServerConfigView(
+            name: 'web',
+            command: 'npm run dev',
+            cwd: 'apps/web',
+            port: 5173,
+            url: 'http://localhost:5173',
+            framework: 'vite',
+          ),
+          LaunchServerConfigView(
+            name: 'api',
+            command: 'npm run start',
+            cwd: 'services/api',
+            port: 8080,
+            url: 'http://localhost:8080',
+            framework: 'node',
+          ),
+        ],
+        suggestedConfig: LaunchConfigView(
+          version: 1,
+          autoVerify: true,
+          servers: [
+            LaunchServerConfigView(
+              name: 'web',
+              command: 'npm run dev',
+              cwd: 'apps/web',
+              port: 5173,
+              url: 'http://localhost:5173',
+              framework: 'vite',
+            ),
+            LaunchServerConfigView(
+              name: 'api',
+              command: 'npm run start',
+              cwd: 'services/api',
+              port: 8080,
+              url: 'http://localhost:8080',
+              framework: 'node',
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-delete-row',
+            rootPath: '/repo/delete-row',
+            projectName: 'demo',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('preview.emptyConfig.detectButton')),
+      );
+      await tester.pumpAndSettle();
+
+      // Delete first row and ensure no FlutterError is thrown during unmount.
+      await tester.tap(find.byKey(const Key('preview.detectDialog.delete.0')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('preview.detectDialog.card.0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('preview.detectDialog.card.1')),
+        findsNothing,
+      );
+
+      // Confirm saving remaining row succeeds.
+      await tester.tap(find.byKey(const Key('preview.detectDialog.confirm')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(transport.lastSavedPreviewConfig?.servers.length, 1);
+      expect(transport.lastSavedPreviewConfig?.servers.first.name, 'api');
+    },
+  );
+
+  testWidgets('PreviewTab hides configError edit button for non-admin users', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final (:conn, :transport) = await _makeConnectedBloc(
+      admin: false,
+      initialPreviewState: const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/broken',
+        configPath: '/repo/broken/.superagent/launch.json',
+        hasConfig: true,
+        configError: 'Invalid JSON syntax in .superagent/launch.json',
+        autoVerify: false,
+        servers: [],
+      ),
+    );
+    addTearDown(conn.close);
+
+    await tester.pumpWidget(
+      _wrapWithTheme(
+        conn: conn,
+        child: PreviewTab(
+          tabId: 'preview-non-admin-error',
+          rootPath: '/repo/broken',
+          projectName: 'demo',
+          onOpenFile: (path, {projectName}) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('preview.configErrorBanner')), findsOneWidget);
+    expect(
+      find.byKey(const Key('preview.configError.editButton')),
+      findsNothing,
+    );
+  });
 }
