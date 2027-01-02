@@ -81,9 +81,11 @@ import {
   getTicketInspectRow,
   listFirstTicketInputSummaries,
   listLiveTicketPhaseRows,
+  listNonArchivedExternalIssueTicketRows,
   listTicketDependencyGraph,
   listTicketInspectRowsByIds,
   listTicketInspectRowsByLifecycle,
+  type ExternalIssueTicketRow,
   type TicketDependencyGraph,
   type TicketInspectRow,
   type TicketLifecycleScope,
@@ -156,6 +158,14 @@ export interface TicketPollState {
   retryAt?: number
   ended: { reason: string } | null
   archived: { by: string; at: number; reason?: string } | null
+}
+
+export interface ExternalIssueLinkedTicketSummary {
+  ticketId: string
+  shortName: string
+  phase: Phase
+  title?: string
+  externalIssue: ExternalIssueRef
 }
 
 export interface TicketPhaseCounts {
@@ -1010,6 +1020,79 @@ export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
 
   const scopedTicketIds = isUnfilteredFullHistory ? undefined : rows.map((r) => r.id)
   return buildTicketViewsFromRows(c, rows, scopedTicketIds, hints)
+}
+
+export function externalIssueLinkedTickets(
+  c: InspectCtx,
+  opts?: { initiator?: string },
+): ExternalIssueLinkedTicketSummary[] {
+  const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (scopedInitiator !== undefined && !scopedInitiator) return []
+
+  const rawRows = listNonArchivedExternalIssueTicketRows(c.db, scopedInitiator)
+  if (rawRows.length === 0) return []
+
+  const matched: { row: ExternalIssueTicketRow; externalIssue: ExternalIssueRef }[] = []
+  for (const row of rawRows) {
+    if (!row.placement) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(row.placement)
+    } catch {
+      continue
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+    const obj = parsed as { initiator?: unknown; externalIssue?: unknown }
+    if (scopedInitiator !== undefined) {
+      const rowInitiator =
+        typeof obj.initiator === 'string' && obj.initiator.trim() ? obj.initiator.trim() : undefined
+      if (rowInitiator !== scopedInitiator) continue
+    }
+    const externalIssue = parseExternalIssueRef(obj.externalIssue)
+    if (!externalIssue) continue
+    matched.push({ row, externalIssue })
+  }
+
+  if (matched.length === 0) return []
+
+  const matchedRows = matched.map((m) => m.row)
+  const liveRows = matchedRows.filter((r) => !r.ended && !r.archived)
+  const state = loadScopedTicketState(c.db, matchedRows, {
+    includeTitles: true,
+    includePhaseKeys: liveRows.length > 0,
+  })
+
+  const missingTitleIds = matchedRows
+    .filter((r) => !state.get(`ticket_title:${r.id}`))
+    .map((r) => r.id)
+  const firstInputs =
+    missingTitleIds.length > 0
+      ? listFirstTicketInputSummaries(c.db, missingTitleIds)
+      : new Map<string, { title: string | null; text: string | null }>()
+
+  let livePhases: Map<string, Phase> | undefined
+  if (liveRows.length > 0) {
+    const phasePreload = loadBulkPhasePreload({ db: c.db, now: c.now }, liveRows, {
+      state,
+      phaseOnly: true,
+    })
+    livePhases = phasesOf({ db: c.db, now: c.now }, liveRows, phasePreload)
+  }
+
+  return matched.map(({ row, externalIssue }) => {
+    const titled = state.get(`ticket_title:${row.id}`)
+    const firstInput = !titled ? firstInputs.get(row.id) : undefined
+    const title =
+      titled ?? fallbackTitle(firstInput?.title ?? firstInput?.text ?? '', row.shortName, row.id)
+    const phase: Phase = row.archived ? 'archived' : row.ended ? 'ended' : livePhases!.get(row.id)!
+    return {
+      ticketId: row.id,
+      shortName: row.shortName,
+      phase,
+      ...(title ? { title } : {}),
+      externalIssue,
+    }
+  })
 }
 
 export function ticketPhaseCounts(c: InspectCtx, opts?: { initiator?: string }): TicketPhaseCounts {

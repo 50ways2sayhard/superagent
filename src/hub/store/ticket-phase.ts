@@ -195,6 +195,7 @@ export function loadBulkPhasePreload(
     state?: Map<string, string>
     latestAssignments?: Map<string, LatestAssignmentSummary>
     unmetDeps?: Map<string, string[]>
+    phaseOnly?: boolean
   },
 ): BulkPhasePreload {
   const liveRows = rows.filter((r) => !r.archived && !r.ended)
@@ -219,19 +220,10 @@ export function loadBulkPhasePreload(
   const pendingRoleCardTickets = listPendingRoleCardTicketIds(c.db)
   const latestAssignments =
     shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db, liveIds)
-  const activeAssignments = listActiveAssignmentStatusSets(c.db)
-  const queuedHandbackTickets = listQueuedHandbackTicketIds(c.db)
-  const pendingProposals = listPendingProposalsBySourceTicket(c.db, c.now())
-  const rawQuestions = listLatestPendingQuestionsByTicket(c.db)
-  const pendingQuestions = new Map<string, { id: string; title?: string; firstPrompt: string }>()
-  for (const [ticketId, q] of rawQuestions) {
-    pendingQuestions.set(ticketId, {
-      id: q.id,
-      ...(q.title ? { title: q.title } : {}),
-      firstPrompt: q.questions[0]?.prompt ?? '',
-    })
-  }
-  const unmetDeps = shared?.unmetDeps ?? listTicketDependencyGraph(c.db).unmet
+  const activeAssignments = listActiveAssignmentStatusSets(
+    c.db,
+    shared?.phaseOnly ? liveIds : undefined,
+  )
 
   const missingMetaIds: string[] = []
   for (const r of liveRows) {
@@ -244,19 +236,47 @@ export function loadBulkPhasePreload(
 
   const finalReportIds: number[] = []
   const nonRoleAssignmentIds: string[] = []
+  let hasRoleLiveRows = false
+  let needsUnmetDeps = false
   for (const r of liveRows) {
     const placement = resolveRowPlacement(r, fallbackTicketMeta)
+    const a = latestAssignments.get(r.id)
+    if (!a && !state.has(backlogKey(r.id))) {
+      needsUnmetDeps = true
+    }
     if (placement?.role) {
+      hasRoleLiveRows = true
       const finalVal = state.get(`role_final_report:${r.id}`)
       if (finalVal !== undefined) {
         const num = Number(finalVal)
         if (Number.isFinite(num)) finalReportIds.push(num)
       }
-    } else {
-      const a = latestAssignments.get(r.id)
-      if (a) nonRoleAssignmentIds.push(a.id)
+    } else if (a) {
+      nonRoleAssignmentIds.push(a.id)
     }
   }
+
+  const loadRoleSignals = !shared?.phaseOnly || hasRoleLiveRows
+  const queuedHandbackTickets = loadRoleSignals
+    ? listQueuedHandbackTicketIds(c.db)
+    : new Set<string>()
+  const pendingProposals = loadRoleSignals
+    ? listPendingProposalsBySourceTicket(c.db, c.now())
+    : new Map<string, { id: string; summary: string }>()
+  const pendingQuestions = new Map<string, { id: string; title?: string; firstPrompt: string }>()
+  if (loadRoleSignals) {
+    const rawQuestions = listLatestPendingQuestionsByTicket(c.db)
+    for (const [ticketId, q] of rawQuestions) {
+      pendingQuestions.set(ticketId, {
+        id: q.id,
+        ...(q.title ? { title: q.title } : {}),
+        firstPrompt: q.questions[0]?.prompt ?? '',
+      })
+    }
+  }
+  const unmetDeps =
+    shared?.unmetDeps ??
+    (!shared?.phaseOnly || needsUnmetDeps ? listTicketDependencyGraph(c.db).unmet : new Map())
 
   const finalReports =
     finalReportIds.length > 0 ? getReportsStatusAndDataByIds(c.db, finalReportIds) : new Map()
