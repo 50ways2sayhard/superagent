@@ -260,7 +260,6 @@ export class DevServerSupervisor implements PreviewManagerPort {
           }
         }
       }
-      this.#onChange?.(ws.root)
     }
   }
 

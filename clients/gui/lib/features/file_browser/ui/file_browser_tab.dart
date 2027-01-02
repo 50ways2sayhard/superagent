@@ -56,6 +56,8 @@ class FileBrowserTab extends StatefulWidget {
   final ExternalEditorPort externalEditor;
   @visibleForTesting
   final Duration? autoSaveDebounceDuration;
+  @visibleForTesting
+  final VoidCallback? onTabBuild;
 
   const FileBrowserTab({
     super.key,
@@ -70,6 +72,7 @@ class FileBrowserTab extends StatefulWidget {
     this.onOpenTerminalAtPath,
     this.externalEditor = const PlatformExternalEditorPort(),
     @visibleForTesting this.autoSaveDebounceDuration,
+    @visibleForTesting this.onTabBuild,
   });
 
   @override
@@ -97,6 +100,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _editorController = TextEditingController();
+  final ValueNotifier<int> _editorLineCount = ValueNotifier<int>(1);
+  String _lastEditorText = '';
   final FocusNode _editorFocusNode = FocusNode();
   final ScrollController _editorScrollController = ScrollController();
   final ScrollController _gutterScrollController = ScrollController();
@@ -105,6 +110,21 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   (String, int)? _pendingPreviewRequest;
   (String, int)? _declinedPreviewRequest;
   String? _pendingRootNavigation;
+
+  void _handleEditorTextChanged() {
+    final text = _editorController.text;
+    if (text == _lastEditorText) return;
+    _lastEditorText = text;
+    var lineCount = 1;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) {
+        lineCount++;
+      }
+    }
+    if (_editorLineCount.value != lineCount) {
+      _editorLineCount.value = lineCount;
+    }
+  }
 
   void _syncGutterScroll() {
     if (!_editorScrollController.hasClients ||
@@ -139,6 +159,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   @override
   void initState() {
     super.initState();
+    _editorController.addListener(_handleEditorTextChanged);
     _editorScrollController.addListener(_syncGutterScroll);
     _cubit = FileBrowserCubit(
       sessionPort: context.read<ConnectionBloc>(),
@@ -253,9 +274,11 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   void dispose() {
     _scrollRequestSeq++;
     _mountedCodeLines.clear();
+    _editorController.removeListener(_handleEditorTextChanged);
     _editorScrollController.removeListener(_syncGutterScroll);
     _searchController.dispose();
     _editorController.dispose();
+    _editorLineCount.dispose();
     _editorFocusNode.dispose();
     _editorScrollController.dispose();
     _gutterScrollController.dispose();
@@ -614,7 +637,16 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           _scheduleScrollToHighlight();
         }
       },
+      buildWhen: (prev, curr) {
+        if (prev.isDirty != curr.isDirty) return true;
+        return prev.copyWith(
+              draftContent: curr.draftContent,
+              clearDraftContent: curr.draftContent == null,
+            ) !=
+            curr;
+      },
       builder: (context, state) {
+        widget.onTabBuild?.call();
         if (state.currentDir == null) {
           return _buildEmptyState(theme);
         }
@@ -1866,6 +1898,25 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     );
   }
 
+  double _computeEditorGutterWidth(
+    int lineCount,
+    TextStyle gutterTextStyle,
+    TextScaler textScaler,
+    TextDirection textDirection,
+  ) {
+    final digitCount = math.max(2, lineCount.toString().length);
+    final painter = TextPainter(
+      text: TextSpan(text: '8' * digitCount, style: gutterTextStyle),
+      maxLines: 1,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout();
+    final measuredWidth = painter.width;
+    painter.dispose();
+    // Horizontal padding (4 left + 8 right) + 1px right border + 3px buffer.
+    return math.max(32.0, (measuredWidth + 16.0).ceilToDouble());
+  }
+
   Widget _buildEditorView(AppThemeData theme, FileBrowserState state) {
     final tokens = context.visualTokens;
     final mono = buildMonoTextStyle(
@@ -1904,16 +1955,22 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                 border: Border.all(color: tokens.borderFocus),
                 borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               ),
-              child: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _editorController,
-                builder: (context, value, _) {
-                  final lineCount = math.max(1, value.text.split('\n').length);
-                  final gutterWidth = (lineCount.toString().length * 8.0 + 14)
-                      .clamp(32.0, 68.0);
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      IgnorePointer(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: _editorLineCount,
+                    builder: (context, lineCount, _) {
+                      final gutterTextStyle = mono.copyWith(
+                        color: tokens.textTertiary,
+                      );
+                      final gutterWidth = _computeEditorGutterWidth(
+                        lineCount,
+                        gutterTextStyle,
+                        MediaQuery.textScalerOf(context),
+                        Directionality.of(context),
+                      );
+                      return IgnorePointer(
                         child: Container(
                           width: gutterWidth,
                           decoration: BoxDecoration(
@@ -1921,53 +1978,56 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                               right: BorderSide(color: tokens.hairline),
                             ),
                           ),
-                          child: SingleChildScrollView(
+                          child: ListView.builder(
                             key: const Key('shell.fileBrowser.editorGutter'),
                             controller: _gutterScrollController,
                             physics: const NeverScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(4, 10, 8, 28),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                for (var i = 1; i <= lineCount; i++)
-                                  Text(
-                                    '$i',
-                                    style: mono.copyWith(
-                                      color: tokens.textTertiary,
-                                    ),
-                                  ),
-                              ],
+                            itemCount: lineCount,
+                            prototypeItem: Text(
+                              '0',
+                              maxLines: 1,
+                              softWrap: false,
+                              textAlign: TextAlign.right,
+                              style: gutterTextStyle,
+                            ),
+                            itemBuilder: (context, index) => Text(
+                              '${index + 1}',
+                              maxLines: 1,
+                              softWrap: false,
+                              textAlign: TextAlign.right,
+                              style: gutterTextStyle,
                             ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: Semantics(
-                          label: '文件内容编辑器',
-                          textField: true,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 10, 12, 28),
-                            child: EditableText(
-                              key: const Key('shell.fileBrowser.codeEditor'),
-                              controller: _editorController,
-                              focusNode: _editorFocusNode,
-                              scrollController: _editorScrollController,
-                              onChanged: _cubit.updateDraft,
-                              minLines: null,
-                              maxLines: null,
-                              expands: true,
-                              keyboardType: TextInputType.multiline,
-                              textAlign: TextAlign.start,
-                              style: mono,
-                              cursorColor: tokens.textPrimary,
-                              backgroundCursorColor: tokens.panelSubtle,
-                            ),
-                          ),
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: Semantics(
+                      label: '文件内容编辑器',
+                      textField: true,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 12, 28),
+                        child: EditableText(
+                          key: const Key('shell.fileBrowser.codeEditor'),
+                          controller: _editorController,
+                          focusNode: _editorFocusNode,
+                          scrollController: _editorScrollController,
+                          onChanged: _cubit.updateDraft,
+                          minLines: null,
+                          maxLines: null,
+                          expands: true,
+                          keyboardType: TextInputType.multiline,
+                          textAlign: TextAlign.start,
+                          style: mono,
+                          cursorColor: tokens.textPrimary,
+                          backgroundCursorColor: tokens.panelSubtle,
                         ),
                       ),
-                    ],
-                  );
-                },
+                    ),
+                  ),
+                ],
               ),
             ),
             Positioned(
