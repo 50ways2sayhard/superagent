@@ -1,4 +1,5 @@
 // Ticket lifecycle, listing, dependencies, snooze, and deliverables routes.
+import { renderTicketTranscript } from '../../hub/inspect/transcript.ts'
 import type {
   DeliverableFilter,
   DeliverableViewKind,
@@ -6,7 +7,9 @@ import type {
 } from '../../hub/inspect/views.ts'
 import { isSnoozeTargetKind, type SnoozeTargetKind } from '../../hub/services/snooze.ts'
 import {
+  ACTIVITY_TAIL,
   canGlobalDebug,
+  canReadTicket,
   fail,
   requireNonEmpty,
   resolveRequestId,
@@ -143,6 +146,48 @@ export const ticketRoutes: Record<string, RouteDef> = {
         return fail(403, 'only the person who asked or an admin can unarchive it')
       if (r === 'not_archived') return fail(409, 'that ticket is not archived')
       return {}
+    },
+  },
+  'tickets/export': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.queries.ticketExists(ticketId)) {
+        return fail(404, 'no such ticket')
+      }
+      if (!user.admin && !canReadTicket(d, user, ticketId)) {
+        return fail(403, 'forbidden')
+      }
+      const parseBoolOpt = (
+        val: unknown,
+        name: string,
+      ): { ok: true; value?: boolean } | { ok: false; error: string } => {
+        if (val === undefined || val === null || val === '') return { ok: true }
+        if (typeof val === 'boolean') return { ok: true, value: val }
+        if (val === 'true') return { ok: true, value: true }
+        if (val === 'false') return { ok: true, value: false }
+        return { ok: false, error: `${name} must be a boolean` }
+      }
+      const tsOpt = parseBoolOpt(b?.includeTimestamps, 'includeTimestamps')
+      if (!tsOpt.ok) return fail(400, tsOpt.error)
+      const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
+      if (!toolOpt.ok) return fail(400, toolOpt.error)
+      const ticketView = d.inspect.ticket(ticketId)
+      const inputs = d.queries.listTicketInputs(ticketId)
+      const messages = d.queries.listTicketMessages(ticketId, 0)
+      const activity =
+        toolOpt.value === false ? [] : d.queries.listTicketActivity(ticketId, 0, ACTIVITY_TAIL)
+      return renderTicketTranscript({
+        ticketId,
+        title: ticketView?.title,
+        phase: ticketView?.phase,
+        inputs,
+        messages,
+        activity,
+        includeTimestamps: tsOpt.value,
+        includeToolSummaries: toolOpt.value,
+        now: d.now?.(),
+      })
     },
   },
   'tickets/checkpoints': {

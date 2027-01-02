@@ -424,9 +424,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   ticket: {
     summary:
-      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind)',
+      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind, export)',
     group: 'agents',
-    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind>',
+    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind|export>',
     defaultSubcommand: 'list',
     options: {
       active: {
@@ -528,6 +528,25 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Inspect changed files and unified diff for a checkpoint before rewinding',
       },
+      output: {
+        type: 'string',
+        short: 'o',
+        valueHint: '<path>',
+        group: 'Export',
+        description: 'Write the rendered Markdown transcript to a file instead of stdout',
+      },
+      'no-timestamps': {
+        type: 'boolean',
+        default: false,
+        group: 'Export',
+        description: 'Omit message timestamps from the exported transcript',
+      },
+      'no-tool-summaries': {
+        type: 'boolean',
+        default: false,
+        group: 'Export',
+        description: 'Omit tool and activity summaries from the exported transcript',
+      },
     },
     subcommands: {
       list: {
@@ -610,6 +629,16 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         examples: [
           'superagent ticket messages T-1234abcd',
           'superagent ticket messages T-1234abcd --follow',
+        ],
+      },
+      export: {
+        summary: 'Export a ticket transcript as Markdown',
+        args: '<ticket>',
+        optionNames: ['output', 'no-timestamps', 'no-tool-summaries'],
+        examples: [
+          'superagent ticket export T-1234abcd',
+          'superagent ticket export T-1234abcd --output ./ticket-transcript.md',
+          'superagent ticket export T-1234abcd --json',
         ],
       },
     },
@@ -1166,7 +1195,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent messages T-1234abcd', 'superagent messages T-1234abcd --follow'],
   },
   conversation: {
-    summary: 'Show or stream the main session conversation',
+    summary: 'Show, stream, or export the main session conversation',
     group: 'advanced',
     options: {
       follow: {
@@ -1180,8 +1209,44 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<duration>',
         description: 'Maximum follow duration when --follow is set (default: 3600)',
       },
+      output: {
+        type: 'string',
+        short: 'o',
+        valueHint: '<path>',
+        description: 'Write the rendered Markdown transcript to a file instead of stdout',
+      },
+      'no-timestamps': {
+        type: 'boolean',
+        default: false,
+        description: 'Omit message timestamps from the exported transcript',
+      },
+      'no-tool-summaries': {
+        type: 'boolean',
+        default: false,
+        description: 'Omit tool and activity summaries from the exported transcript',
+      },
+      to: {
+        type: 'string',
+        valueHint: '<scope>',
+        description: 'Optional conversation scope filter (e.g. main or plan:<id>)',
+      },
     },
-    examples: ['superagent conversation', 'superagent conversation --follow'],
+    subcommands: {
+      export: {
+        summary: 'Export the main session conversation transcript as Markdown',
+        optionNames: ['output', 'no-timestamps', 'no-tool-summaries', 'to'],
+        examples: [
+          'superagent conversation export',
+          'superagent conversation export --output ./conversation.md',
+          'superagent conversation export --json',
+        ],
+      },
+    },
+    examples: [
+      'superagent conversation',
+      'superagent conversation --follow',
+      'superagent conversation export --output ./conversation.md',
+    ],
   },
 
   tickets: {
@@ -2851,6 +2916,10 @@ export interface Opts {
   issue?: string
   refresh: boolean
   backlog: boolean
+  // transcript export
+  output?: string
+  'no-timestamps': boolean
+  'no-tool-summaries': boolean
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -3004,6 +3073,9 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         issue: typeof v.issue === 'string' ? v.issue : undefined,
         refresh: Boolean(v.refresh),
         backlog: Boolean(v.backlog),
+        output: typeof v.output === 'string' ? v.output : undefined,
+        'no-timestamps': Boolean(v['no-timestamps']),
+        'no-tool-summaries': Boolean(v['no-tool-summaries']),
       },
     }
   } catch (e) {

@@ -23,6 +23,7 @@ import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 import '../../../conversation/ui/conversation_bubble.dart';
 import '../../../conversation/ui/conversation_pane.dart';
+import '../../../conversation/ui/export_transcript_dialog.dart';
 import '../../../conversation/state/conversation_timeline.dart';
 import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
@@ -599,6 +600,29 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                                 ticket: t,
                               ),
                         child: Text(detail.rewinding ? '回退中…' : '回退'),
+                      ),
+                      SaButton.custom(
+                        key: const Key('shell.rightPanel.exportTicket'),
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        leading: const Icon(LucideIcons.download, size: 11),
+                        onPressed: () {
+                          final detailBloc = context.read<TicketDetailBloc>();
+                          showExportTranscriptDialog(
+                            context,
+                            loader:
+                                ({
+                                  required includeTimestamps,
+                                  required includeToolSummaries,
+                                }) => detailBloc.exportTicket(
+                                  t.id,
+                                  includeTimestamps: includeTimestamps,
+                                  includeToolSummaries: includeToolSummaries,
+                                ),
+                          );
+                        },
+                        child: const Text('导出'),
                       ),
                       if (!t.phase.isInactive)
                         SaButton.custom(

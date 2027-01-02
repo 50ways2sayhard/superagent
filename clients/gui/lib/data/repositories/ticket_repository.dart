@@ -131,6 +131,11 @@ abstract interface class TicketRepository {
     required String targetId,
     int? snoozedUntil,
   });
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  });
 }
 
 class TransportTicketRepository implements TicketRepository {
@@ -413,5 +418,16 @@ class TransportTicketRepository implements TicketRepository {
     targetKind: targetKind,
     targetId: targetId,
     snoozedUntil: snoozedUntil,
+  );
+
+  @override
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) => _transport.exportTicket(
+    ticketId,
+    includeTimestamps: includeTimestamps,
+    includeToolSummaries: includeToolSummaries,
   );
 }

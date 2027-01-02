@@ -668,6 +668,16 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     Object planRef, {
     bool writeToProject = false,
   });
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  });
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  });
   Future<({int planId, String sessionId, int messageId})> sendPlanMessage({
     required Object planRef,
     required String text,
@@ -3159,6 +3169,34 @@ class SuperAgentClient implements SuperAgentTransport {
     return PlanExportResult.fromJson(
       data['export'] as Map<String, dynamic>? ?? const {},
     );
+  }
+
+  @override
+  Future<TranscriptExportResult> exportConversation({
+    String? to,
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    final data = await call('conversation/export', {
+      if (to != null && to.trim().isNotEmpty) 'to': to.trim(),
+      'includeTimestamps': includeTimestamps,
+      'includeToolSummaries': includeToolSummaries,
+    });
+    return TranscriptExportResult.fromJson(data);
+  }
+
+  @override
+  Future<TranscriptExportResult> exportTicket(
+    String ticketId, {
+    bool includeTimestamps = true,
+    bool includeToolSummaries = true,
+  }) async {
+    final data = await call('tickets/export', {
+      'ticketId': ticketId,
+      'includeTimestamps': includeTimestamps,
+      'includeToolSummaries': includeToolSummaries,
+    });
+    return TranscriptExportResult.fromJson(data);
   }
 
   @override

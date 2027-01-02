@@ -1,5 +1,6 @@
 // Conversation, proposals, questions, and ticket message/update routes.
 import { parseSlashCommand } from '../../hub/shared/mentions.ts'
+import { renderConversationTranscript } from '../../hub/inspect/transcript.ts'
 import { toProposalCard, type ControlProposalStatus } from '../../hub/control/proposals.ts'
 import type {
   QuestionAnswerItem,
@@ -322,6 +323,36 @@ export const conversationRoutes: Record<string, RouteDef> = {
         to,
         ownerLogin: user.admin ? undefined : user.login,
         waitMs: Math.min(Number(b.waitMs) || 0, MAX_WAIT_MS),
+      })
+    },
+  },
+  'conversation/export': {
+    run: async (d, user, b) => {
+      const parseBoolOpt = (
+        val: unknown,
+        name: string,
+      ): { ok: true; value?: boolean } | { ok: false; error: string } => {
+        if (val === undefined || val === null || val === '') return { ok: true }
+        if (typeof val === 'boolean') return { ok: true, value: val }
+        if (val === 'true') return { ok: true, value: true }
+        if (val === 'false') return { ok: true, value: false }
+        return { ok: false, error: `${name} must be a boolean` }
+      }
+      const tsOpt = parseBoolOpt(b?.includeTimestamps, 'includeTimestamps')
+      if (!tsOpt.ok) return fail(400, tsOpt.error)
+      const toolOpt = parseBoolOpt(b?.includeToolSummaries, 'includeToolSummaries')
+      if (!toolOpt.ok) return fail(400, toolOpt.error)
+      const to = typeof b?.to === 'string' && b.to.trim() ? b.to.trim() : undefined
+      const page = d.queries.readConversationPage({
+        after: 0,
+        to,
+        ownerLogin: user.admin ? undefined : user.login,
+      })
+      return renderConversationTranscript(page.items, {
+        includeTimestamps: tsOpt.value,
+        includeToolSummaries: toolOpt.value,
+        scopeLabel: to,
+        now: d.now?.(),
       })
     },
   },
