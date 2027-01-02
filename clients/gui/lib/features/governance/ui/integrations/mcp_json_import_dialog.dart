@@ -14,6 +14,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
@@ -658,7 +659,6 @@ class _ImportAlertBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    // live-region-static
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -679,10 +679,14 @@ class _ImportAlertBanner extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              message,
-              style: context.theme.typography.body.xs.copyWith(
-                color: tokens.dangerText,
+            child: LiveStatusRegion(
+              label: message,
+              kind: LiveStatusKind.alert,
+              child: Text(
+                message,
+                style: context.theme.typography.body.xs.copyWith(
+                  color: tokens.dangerText,
+                ),
               ),
             ),
           ),

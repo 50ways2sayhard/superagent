@@ -12,6 +12,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/platform/system_fonts.dart';
@@ -183,7 +184,6 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                       ),
                     )
                   : _error != null
-                  // live-region-static
                   ? Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
@@ -193,10 +193,14 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                           AppVisualTokens.radiusMd,
                         ),
                       ),
-                      child: Text(
-                        _error!,
-                        style: theme.typography.body.xs.copyWith(
-                          color: tokens.dangerText,
+                      child: LiveStatusRegion(
+                        label: _error!,
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          _error!,
+                          style: theme.typography.body.xs.copyWith(
+                            color: tokens.dangerText,
+                          ),
                         ),
                       ),
                     )

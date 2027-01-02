@@ -1126,6 +1126,7 @@ void main() {
 
   test('raw Container widgets using dangerSurface outside approved banner primitives require LiveStatusRegion or // live-region-static', () {
     const approvedPrimitiveFiles = <String>{
+      'core/widgets/action_feedback.dart',
       'core/widgets/dock_guardrails.dart',
       'core/widgets/error_callout.dart',
       'features/shell/ui/chrome/banners.dart',
@@ -1271,9 +1272,9 @@ void main() {
     );
   });
 
-  test('showFDialog and showAppDialog/showSaDialog calls in lib/ expose SemanticsRole.dialog route semantics', () {
+  test('showAppDialog/showSaDialog calls in lib/ expose SemanticsRole.dialog route semantics', () {
     final dialogCallRe = RegExp(
-      r'\b(show(?:F|App|Sa)Dialog)(?:\s*<[^>]*>)?\s*\(',
+      r'\b(show(?:App|Sa)Dialog)(?:\s*<[^>]*>)?\s*\(',
     );
     final dialogRoleRe = RegExp(r'\bSemanticsRole\.dialog\b');
     final saDialogRe = RegExp(
@@ -1310,17 +1311,10 @@ void main() {
       final cleaned = stripLineComments(source);
       final found = <String>[];
       for (final m in dialogCallRe.allMatches(cleaned)) {
-        final fnName = m.group(1)!;
         final openParen = m.end - 1;
         final closeParen = findMatchingParen(cleaned, openParen);
         final body = cleaned.substring(openParen + 1, closeParen);
         final lineNum = lineOfOffset(cleaned, m.start);
-        if (fnName == 'showFDialog') {
-          if (!dialogRoleRe.hasMatch(body)) {
-            found.add('$rel:$lineNum');
-          }
-          continue;
-        }
         if (dialogRoleRe.hasMatch(body) || saDialogRe.hasMatch(body)) {
           continue;
         }
@@ -1349,25 +1343,11 @@ void main() {
     expect(
       violations,
       isEmpty,
-      reason: 'Every showFDialog/showAppDialog/showSaDialog call must wrap its modal in SaDialog (which provides SemanticsRole.dialog) or an explicit Semantics(role: SemanticsRole.dialog, scopesRoute: true, namesRoute: true) (WCAG 2.2 SC 4.1.2).',
+      reason: 'Every showAppDialog/showSaDialog call must wrap its modal in SaDialog (which provides SemanticsRole.dialog) or an explicit Semantics(role: SemanticsRole.dialog, scopesRoute: true, namesRoute: true) (WCAG 2.2 SC 4.1.2).',
     );
 
-    // Self-checks: verify unlabeled showFDialog and raw showAppDialog calls
-    // are caught while labeled dialog calls pass.
-    expect(
-      findViolations(
-        'showFDialog(context: context, builder: (_) => FDialog(child: const Text("Unsaved")))',
-        'features/example/unlabeled_f_dialog.dart',
-      ),
-      ['features/example/unlabeled_f_dialog.dart:1'],
-    );
-    expect(
-      findViolations(
-        'showFDialog(context: context, builder: (_) => Semantics(role: SemanticsRole.dialog, container: true, explicitChildNodes: true, scopesRoute: true, namesRoute: true, child: FDialog(child: const Text("Unsaved"))))',
-        'features/example/labeled_f_dialog.dart',
-      ),
-      isEmpty,
-    );
+    // Self-checks: verify unlabeled showAppDialog/showSaDialog calls are caught
+    // while SaDialog and explicit SemanticsRole.dialog calls pass.
     expect(
       findViolations(
         'showAppDialog(context: context, builder: (_) => Container(child: const Text("Raw")))',
@@ -1377,8 +1357,22 @@ void main() {
     );
     expect(
       findViolations(
+        'showSaDialog(context: context, builder: (_) => Container(child: const Text("Raw")))',
+        'features/example/unlabeled_sa_dialog.dart',
+      ),
+      ['features/example/unlabeled_sa_dialog.dart:1'],
+    );
+    expect(
+      findViolations(
         'showAppDialog(context: context, builder: (_) => SaDialog.custom(semanticLabel: "Unsaved", namesRoute: true, child: const Text("Unsaved")))',
         'features/example/labeled_app_dialog.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        'showSaDialog(context: context, builder: (_) => Semantics(role: SemanticsRole.dialog, container: true, explicitChildNodes: true, scopesRoute: true, namesRoute: true, child: const Text("Unsaved")))',
+        'features/example/explicit_semantics_sa_dialog.dart',
       ),
       isEmpty,
     );

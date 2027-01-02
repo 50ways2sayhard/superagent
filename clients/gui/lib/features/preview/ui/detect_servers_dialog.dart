@@ -8,6 +8,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/semantic_heading.dart';
 
 /// User decision returned by [showDetectServersConfirmDialog].
@@ -650,7 +651,6 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
           ),
           if (_validationError != null) ...[
             const SizedBox(height: 10),
-            // live-region-static
             Container(
               key: const Key('preview.detectDialog.validationError'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -668,11 +668,15 @@ class _DetectServersDialogBodyState extends State<_DetectServersDialogBody> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      _validationError!,
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.dangerText,
-                        fontWeight: FontWeight.w500,
+                    child: LiveStatusRegion(
+                      label: _validationError!,
+                      kind: LiveStatusKind.alert,
+                      child: Text(
+                        _validationError!,
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.dangerText,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ),

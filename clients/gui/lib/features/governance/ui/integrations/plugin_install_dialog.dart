@@ -13,6 +13,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
@@ -364,18 +365,21 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
         ),
         if (compatError != null) ...[
           const SizedBox(height: 10),
-          // live-region-static
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: tokens.dangerSurface,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             ),
-            child: Text(
-              '不兼容：$compatError',
-              style: theme.typography.body.xs.copyWith(
-                color: tokens.dangerText,
-                fontWeight: FontWeight.w500,
+            child: LiveStatusRegion(
+              label: '不兼容：$compatError',
+              kind: LiveStatusKind.alert,
+              child: Text(
+                '不兼容：$compatError',
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.dangerText,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -523,10 +527,12 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
     final hasLogs =
         result.installLogPath != null || result.plugin.id.isNotEmpty;
 
+    final resultMessage = result.ok
+        ? '已安装 ${result.plugin.name}${result.plugin.version != null ? ' v${result.plugin.version}' : ''}'
+        : '安装失败：${result.error ?? '未知错误'}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // live-region-static
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -535,13 +541,15 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
                 : tokens.dangerSurface,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           ),
-          child: Text(
-            result.ok
-                ? '已安装 ${result.plugin.name}${result.plugin.version != null ? ' v${result.plugin.version}' : ''}'
-                : '安装失败：${result.error ?? '未知错误'}',
-            style: theme.typography.body.sm.copyWith(
-              fontWeight: FontWeight.w600,
-              color: result.ok ? tokens.statusSuccess : tokens.dangerText,
+          child: LiveStatusRegion(
+            label: resultMessage,
+            kind: result.ok ? LiveStatusKind.status : LiveStatusKind.alert,
+            child: Text(
+              resultMessage,
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: result.ok ? tokens.statusSuccess : tokens.dangerText,
+              ),
             ),
           ),
         ),

@@ -22,6 +22,7 @@ import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/list_page_scaffold.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/motion_preferences.dart';
 import '../../../core/widgets/save_mutation_tracker.dart';
 import '../../../core/widgets/search_result_status.dart';
@@ -1366,7 +1367,6 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
             ),
             if (widget.insights.memorySaveError != null) ...[
               const SizedBox(height: 10),
-              // live-region-static
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
@@ -1377,11 +1377,15 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
                   color: tokens.dangerSurface,
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 ),
-                child: Text(
-                  widget.insights.memorySaveError!,
-                  key: Key('shell.memories.promoteError.${widget.memory.id}'),
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.dangerText,
+                child: LiveStatusRegion(
+                  label: widget.insights.memorySaveError!,
+                  kind: LiveStatusKind.alert,
+                  child: Text(
+                    widget.insights.memorySaveError!,
+                    key: Key('shell.memories.promoteError.${widget.memory.id}'),
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.dangerText,
+                    ),
                   ),
                 ),
               ),
@@ -1668,7 +1672,6 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
         ),
         const SizedBox(height: 12),
         if (effectiveError != null) ...[
-          // live-region-static
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1677,11 +1680,15 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               border: Border.all(color: tokens.alertBorder),
             ),
-            child: Text(
-              effectiveError,
-              key: const Key('shell.decisions.formError'),
-              style: theme.typography.body.xs.copyWith(
-                color: tokens.dangerText,
+            child: LiveStatusRegion(
+              label: effectiveError,
+              kind: LiveStatusKind.alert,
+              child: Text(
+                effectiveError,
+                key: const Key('shell.decisions.formError'),
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.dangerText,
+                ),
               ),
             ),
           ),

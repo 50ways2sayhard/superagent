@@ -18,6 +18,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../governance/state/governance_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
@@ -638,7 +639,6 @@ class _IssueListPane extends StatelessWidget {
               ),
             ),
           if (state.error != null && state.issues.isNotEmpty)
-            // live-region-static
             Container(
               key: const Key('shell.externalIssues.listErrorBanner'),
               margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
@@ -651,12 +651,16 @@ class _IssueListPane extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      state.error!,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.35,
-                        color: tokens.dangerText,
+                    child: LiveStatusRegion(
+                      label: state.error!,
+                      kind: LiveStatusKind.alert,
+                      child: Text(
+                        state.error!,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: tokens.dangerText,
+                        ),
                       ),
                     ),
                   ),
@@ -1228,7 +1232,6 @@ class _IssueDetailPane extends StatelessWidget {
                 const AppDivider(),
                 const SizedBox(height: 14),
                 if (detailError != null) ...[
-                  // live-region-static
                   Container(
                     key: const Key('shell.externalIssues.detailErrorBanner'),
                     margin: const EdgeInsets.only(bottom: 14),
@@ -1246,12 +1249,16 @@ class _IssueDetailPane extends StatelessWidget {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            detailError!,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: tokens.dangerText,
+                          child: LiveStatusRegion(
+                            label: detailError!,
+                            kind: LiveStatusKind.alert,
+                            child: Text(
+                              detailError!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: tokens.dangerText,
+                              ),
                             ),
                           ),
                         ),
