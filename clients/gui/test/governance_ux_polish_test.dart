@@ -594,7 +594,7 @@ void main() {
     );
 
     testWidgets(
-      'preserves 5-second undo window, undo callback, manual dismiss, and timer cleanup',
+      'keeps showUndo persistent by default, respects explicit duration, undo callback, manual dismiss, and timer cleanup',
       (tester) async {
         var undoCalled = false;
         late BuildContext innerCtx;
@@ -619,22 +619,27 @@ void main() {
         await tester.pump();
         expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
 
-        // Still visible at 4 seconds.
-        await tester.pump(const Duration(seconds: 4));
+        // Stays visible past 10 seconds by default until acted upon or dismissed.
+        await tester.pump(const Duration(seconds: 10));
         expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
 
-        // Tap undo before 5s elapses.
+        // Tap undo invokes callback and dismisses.
         await tester.tap(find.byKey(const Key('shell.actionToast.undo')));
         await tester.pump();
         expect(undoCalled, isTrue);
         expect(find.byKey(const Key('shell.actionToast')), findsNothing);
 
-        // Auto-dismisses after 5 seconds.
-        ActionToastScope.maybeOf(innerCtx)
-            ?.showUndo(message: '已归档工单', onUndo: () {});
+        // Explicit duration still auto-dismisses after the requested window.
+        ActionToastScope.maybeOf(innerCtx)?.showUndo(
+          message: '已归档工单',
+          onUndo: () {},
+          duration: const Duration(seconds: 5),
+        );
         await tester.pump();
         expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
-        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
         expect(find.byKey(const Key('shell.actionToast')), findsNothing);
 
         // Disposing while a toast is active cancels the timer cleanly.
