@@ -11,6 +11,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/config/app_defaults.dart';
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
 import '../../../core/models/hook_models.dart';
@@ -19,6 +20,7 @@ import '../../../core/models/ticket_models.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/utils/external_url.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
@@ -39,6 +41,7 @@ import '../state/git_diff_cubit.dart';
 import '../state/review_comment.dart';
 import 'git_pr_action_bar.dart';
 import 'inline_review_widgets.dart';
+import 'pr_review_drawer.dart';
 
 /// Responsive breakpoint matching `docs/RIGHT_DOCK_PRD.md:L90`.
 const double kGitDiffWideBreakpoint = 640.0;
@@ -70,6 +73,8 @@ class GitDiffTab extends StatefulWidget {
   final bool Function(String message, {DiffPromptKind kind})? onSendReviewBatch;
   final Future<bool> Function(Uri uri)? onLaunchUrl;
   final ExternalEditorPort externalEditor;
+  final Duration? autoFixPollInterval;
+  final AutoFixDispatchStore? autoFixStore;
   @visibleForTesting
   final DiffLineHighlighter? highlightLine;
   @visibleForTesting
@@ -85,6 +90,8 @@ class GitDiffTab extends StatefulWidget {
     this.onSendReviewBatch,
     this.onLaunchUrl,
     this.externalEditor = const PlatformExternalEditorPort(),
+    this.autoFixPollInterval,
+    this.autoFixStore,
     @visibleForTesting this.highlightLine,
     @visibleForTesting this.onDiffLineBuilt,
   });
@@ -221,6 +228,12 @@ final class _UnifiedCommentEditorItem extends _UnifiedDiffItem {
   const _UnifiedCommentEditorItem(this.anchor);
 }
 
+final class _UnifiedPrReviewThreadItem extends _UnifiedDiffItem {
+  final PrReviewThreadView thread;
+
+  const _UnifiedPrReviewThreadItem(this.thread);
+}
+
 sealed class _SplitDiffItem {
   const _SplitDiffItem();
 }
@@ -250,6 +263,12 @@ final class _SplitCommentEditorItem extends _SplitDiffItem {
   const _SplitCommentEditorItem(this.anchor);
 }
 
+final class _SplitPrReviewThreadItem extends _SplitDiffItem {
+  final PrReviewThreadView thread;
+
+  const _SplitPrReviewThreadItem(this.thread);
+}
+
 class _GitDiffTabState extends State<GitDiffTab> {
   late final GitDiffCubit _cubit;
   final ScrollController _filesScrollController = ScrollController();
@@ -263,6 +282,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   _ActiveCommentAnchor? _editingAnchor;
   String _editorDraftText = '';
   final Map<String, String> _editingCardDrafts = {};
+  final Map<String, String> _remoteThreadReplyDrafts = {};
 
   List<DiffHunk>? _measuredHunks;
   TextStyle? _measuredBaseStyle;
@@ -277,6 +297,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
   List<DiffHunk>? _unifiedItemsHunks;
   List<ReviewCommentDraft>? _unifiedItemsComments;
+  PrReviewThreadsView? _unifiedItemsReviewThreads;
   String? _unifiedItemsFilePath;
   String? _unifiedItemsTargetId;
   _ActiveCommentAnchor? _unifiedItemsAnchor;
@@ -286,6 +307,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   List<DiffHunk>? _splitItemsHunks;
   List<List<SplitDiffRow>>? _splitItemsRows;
   List<ReviewCommentDraft>? _splitItemsComments;
+  PrReviewThreadsView? _splitItemsReviewThreads;
   String? _splitItemsFilePath;
   String? _splitItemsTargetId;
   _ActiveCommentAnchor? _splitItemsAnchor;
@@ -342,6 +364,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _cachedUnifiedMaxLineWidth = 0.0;
     _unifiedItemsHunks = null;
     _unifiedItemsComments = null;
+    _unifiedItemsReviewThreads = null;
     _unifiedItemsFilePath = null;
     _unifiedItemsTargetId = null;
     _unifiedItemsAnchor = null;
@@ -350,6 +373,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _splitItemsHunks = null;
     _splitItemsRows = null;
     _splitItemsComments = null;
+    _splitItemsReviewThreads = null;
     _splitItemsFilePath = null;
     _splitItemsTargetId = null;
     _splitItemsAnchor = null;
@@ -368,11 +392,101 @@ class _GitDiffTabState extends State<GitDiffTab> {
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
       .toList();
 
+  Duration? _resolveProductionAutoFixPollInterval() {
+    bool hasPollInterval<T>(Duration? Function(T bloc) getter) {
+      try {
+        final bloc = context.read<T?>();
+        return bloc != null && getter(bloc) != null;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (hasPollInterval<TicketDetailBloc>((b) => b.pollInterval) ||
+        hasPollInterval<PlansBloc>((b) => b.pollInterval)) {
+      return AppDefaults.defaultAutoFixPollInterval;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
-    _cubit = GitDiffCubit(sessionPort: context.read<ConnectionBloc>());
+    _cubit = GitDiffCubit(
+      sessionPort: context.read<ConnectionBloc>(),
+      autoFixPollInterval:
+          widget.autoFixPollInterval ?? _resolveProductionAutoFixPollInterval(),
+      autoFixStore:
+          widget.autoFixStore ?? SharedPreferencesAutoFixDispatchStore(),
+      onAutoFixDispatch: _handleAutoFixDispatch,
+    );
     unawaited(_initializeAndFocusIfNeeded());
+  }
+
+  void _handleAutoFixDispatch(
+    List<PrReviewThreadView> threads, {
+    required String prompt,
+    int? prNumber,
+    String? repoPath,
+  }) {
+    if (prompt.trim().isEmpty) return;
+    widget.onSendReviewBatch?.call(prompt, kind: DiffPromptKind.reviewBatch);
+  }
+
+  void _handleSendPrThreadToAgent(
+    GitDiffState state,
+    PrReviewThreadView thread,
+  ) {
+    final prompt = formatPrReviewThreadPrompt(
+      thread,
+      repoPath: state.activeEntry?.effectiveRepoPath,
+      prNumber: state.prStatus?.pr?.number ?? state.reviewThreads?.prNumber,
+      prUrl: state.prStatus?.pr?.url ?? state.reviewThreads?.prUrl,
+    );
+    if (prompt.isEmpty) return;
+    final sender = widget.onSendReviewBatch;
+    if (sender != null) {
+      sender(prompt, kind: DiffPromptKind.reviewBatch);
+    } else if (widget.onQuoteFromFile != null) {
+      widget.onQuoteFromFile!(
+        prompt,
+        filePath: thread.path,
+        projectName: _projectNameForPath(thread.path),
+      );
+    }
+  }
+
+  void _handleFixReviews(GitDiffState state) {
+    final unresolved = (state.reviewThreads?.threads ?? const [])
+        .where((t) => t.isUnresolvedActive)
+        .toList();
+    if (unresolved.isEmpty) return;
+    final prompt = formatPrReviewBatchPrompt(
+      unresolved,
+      repoPath: state.activeEntry?.effectiveRepoPath,
+      prNumber: state.prStatus?.pr?.number ?? state.reviewThreads?.prNumber,
+      prUrl: state.prStatus?.pr?.url ?? state.reviewThreads?.prUrl,
+    );
+    if (prompt.isEmpty) return;
+    widget.onSendReviewBatch?.call(prompt, kind: DiffPromptKind.reviewBatch);
+  }
+
+  Future<void> _handleJumpToReviewThread(
+    PrReviewThreadView thread, {
+    required bool isWide,
+  }) async {
+    if (!isWide) {
+      _cubit.toggleReviewDrawer(open: false);
+      if (mounted && !_narrowShowingDiff) {
+        setState(() => _narrowShowingDiff = true);
+      }
+    }
+    await _cubit.jumpToReviewThread(thread);
+    if (!mounted || _cubit.isClosed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _cubit.isClosed) return;
+      _scrollToHighlightedLine();
+    });
   }
 
   Future<void> _initializeAndFocusIfNeeded() async {
@@ -529,8 +643,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }
 
   Future<void> _openExternalUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl.trim());
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
+    final uri = parseAllowedExternalUri(rawUrl);
+    if (uri == null) return;
     final launcher = widget.onLaunchUrl;
     var launched = false;
     try {
@@ -1241,6 +1355,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
             prev.activeDiff != curr.activeDiff ||
             !identical(prev.hunks, curr.hunks) ||
             !identical(prev.reviewComments, curr.reviewComments) ||
+            prev.reviewDrawerOpen != curr.reviewDrawerOpen ||
+            prev.reviewFilter != curr.reviewFilter ||
+            prev.selectedReviewThreadId != curr.selectedReviewThreadId ||
+            prev.pendingThreadIds != curr.pendingThreadIds ||
+            prev.autoFixDispatchedThreadIds !=
+                curr.autoFixDispatchedThreadIds ||
+            prev.threadErrors != curr.threadErrors ||
             prev.mutationBusy != curr.mutationBusy ||
             prev.mutationError != curr.mutationError ||
             prev.mutationNotice != curr.mutationNotice ||
@@ -1359,6 +1480,27 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 aiReviewDisabled: _aiReviewBusy,
                                 onDismissFeedback:
                                     _cubit.dismissMutationFeedback,
+                                unresolvedReviewCount:
+                                    state.unresolvedReviewCount,
+                                totalReviewCount:
+                                    state.reviewThreads?.threads.length ?? 0,
+                                reviewDrawerOpen: state.reviewDrawerOpen,
+                                onToggleReviewDrawer: () =>
+                                    _cubit.toggleReviewDrawer(),
+                                onFixReviews:
+                                    isAdmin &&
+                                        !activeEntry.isCrossBranchReadOnly &&
+                                        widget.onSendReviewBatch != null
+                                    ? () => _handleFixReviews(state)
+                                    : null,
+                                autoFixEnabled: state.autoFixEnabled,
+                                onToggleAutoFix:
+                                    isAdmin &&
+                                        !activeEntry.isCrossBranchReadOnly &&
+                                        widget.onSendReviewBatch != null
+                                    ? (enabled) =>
+                                          _cubit.setAutoFixEnabled(enabled)
+                                    : null,
                               );
                             },
                           ),
@@ -1898,7 +2040,23 @@ class _GitDiffTabState extends State<GitDiffTab> {
               canMutate: canMutate,
             ),
           ),
+          if (state.reviewDrawerOpen)
+            _buildPrReviewDrawer(
+              context,
+              state,
+              isWide: true,
+              canMutate: canMutate,
+            ),
         ],
+      );
+    }
+
+    if (state.reviewDrawerOpen) {
+      return _buildPrReviewDrawer(
+        context,
+        state,
+        isWide: false,
+        canMutate: canMutate,
       );
     }
 
@@ -1912,6 +2070,50 @@ class _GitDiffTabState extends State<GitDiffTab> {
       );
     }
     return _buildFilesSidebar(context, state, isWide: false);
+  }
+
+  Widget _buildPrReviewDrawer(
+    BuildContext context,
+    GitDiffState state, {
+    required bool isWide,
+    required bool canMutate,
+  }) {
+    final canSendToAgent =
+        widget.onSendReviewBatch != null || widget.onQuoteFromFile != null;
+    final effectiveCanMutate = canMutate && !state.isCrossBranchReadOnly;
+    return PrReviewDrawer(
+      threads: state.filteredReviewThreads,
+      activeFilter: state.reviewFilter,
+      unresolvedCount: state.unresolvedReviewCount,
+      outdatedCount: state.outdatedReviewCount,
+      resolvedCount: state.resolvedReviewCount,
+      loading: state.reviewThreadsLoading,
+      errorText: state.reviewThreadsError,
+      selectedThreadId: state.selectedReviewThreadId,
+      pendingThreadIds: state.pendingThreadIds,
+      autoFixDispatchedThreadIds: state.autoFixDispatchedThreadIds,
+      threadErrors: state.threadErrors,
+      canMutate: effectiveCanMutate,
+      autoFixEnabled: state.autoFixEnabled,
+      truncated: state.reviewThreads?.truncated ?? false,
+      fullWidth: !isWide,
+      onSelectFilter: _cubit.setReviewFilter,
+      onJumpToThread: (thread) =>
+          unawaited(_handleJumpToReviewThread(thread, isWide: isWide)),
+      onSendToAgent: canSendToAgent
+          ? (thread) => _handleSendPrThreadToAgent(state, thread)
+          : null,
+      onToggleResolved: effectiveCanMutate
+          ? (thread, resolved) => unawaited(
+              _cubit.toggleReviewThreadResolved(
+                threadId: thread.id,
+                resolved: resolved,
+              ),
+            )
+          : null,
+      onRefresh: () => unawaited(_cubit.loadPrReviewThreads()),
+      onClose: () => _cubit.toggleReviewDrawer(open: false),
+    );
   }
 
   Widget _buildFilesSidebar(
@@ -2013,6 +2215,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 final fileCommentCount = state
                     .commentsForFile(file.path, targetKey: activeEntryId)
                     .length;
+                final unresolvedPrCount = state.unresolvedReviewCountForFile(
+                  file.path,
+                );
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 2),
                   child: _ChangedFileTile(
@@ -2020,6 +2225,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     file: file,
                     active: active,
                     commentCount: fileCommentCount,
+                    unresolvedPrReviewCount: unresolvedPrCount,
                     onTap: () {
                       if (!active) {
                         setState(_clearFileEditState);
@@ -2294,6 +2500,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           commentCount: state
                               .commentsForFile(file.path, targetKey: entry.id)
                               .length,
+                          unresolvedPrReviewCount: isActiveRepo
+                              ? state.unresolvedReviewCountForFile(file.path)
+                              : 0,
                           onTap: () {
                             if (!(isActiveRepo && file.path == selectedPath)) {
                               setState(_clearFileEditState);
@@ -2664,6 +2873,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     context,
                     state,
                     effectiveMode: effectiveMode,
+                    canMutate: canMutate && !state.isCrossBranchReadOnly,
                   ),
                 ),
               ),
@@ -2678,6 +2888,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     BuildContext context,
     GitDiffState state, {
     required GitDiffViewMode effectiveMode,
+    required bool canMutate,
   }) {
     if (state.diffLoading) {
       return const Center(
@@ -2745,6 +2956,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         language: language,
         palette: palette,
         baseStyle: baseStyle,
+        canMutate: canMutate,
       );
     }
     return _buildUnifiedDiffView(
@@ -2753,6 +2965,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       language: language,
       palette: palette,
       baseStyle: baseStyle,
+      canMutate: canMutate,
     );
   }
 
@@ -2930,6 +3143,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final activeTargetId = state.activeEntry?.id ?? '';
     if (identical(_unifiedItemsHunks, state.hunks) &&
         identical(_unifiedItemsComments, state.reviewComments) &&
+        identical(_unifiedItemsReviewThreads, state.reviewThreads) &&
         _unifiedItemsFilePath == filePath &&
         _unifiedItemsTargetId == activeTargetId &&
         identical(_unifiedItemsAnchor, activeAnchor)) {
@@ -2951,6 +3165,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final items = <_UnifiedDiffItem>[];
     final indexByKey = <String, int>{};
     final seenCommentIds = <String>{};
+    final seenThreadIds = <String>{};
     for (final hunk in state.hunks) {
       items.add(_UnifiedHunkHeaderItem(hunk.header));
       for (final line in hunk.lines) {
@@ -2971,6 +3186,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
               items.add(_UnifiedCommentCardItem(draft));
             }
           }
+          final threads = state.reviewThreadsForLine(
+            filePath,
+            lineNumber: lineNum,
+            side: side,
+          );
+          for (final thread in threads) {
+            if (seenThreadIds.add(thread.id)) {
+              indexByKey['prThread.${thread.id}'] = items.length;
+              items.add(_UnifiedPrReviewThreadItem(thread));
+            }
+          }
         }
         if (matchingAnchor != null &&
             anchorKeyValue != null &&
@@ -2980,9 +3206,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
         }
       }
     }
+    for (final thread in state.reviewThreadsForFile(filePath)) {
+      if (seenThreadIds.add(thread.id)) {
+        indexByKey['prThread.${thread.id}'] = items.length;
+        items.add(_UnifiedPrReviewThreadItem(thread));
+      }
+    }
 
     _unifiedItemsHunks = state.hunks;
     _unifiedItemsComments = state.reviewComments;
+    _unifiedItemsReviewThreads = state.reviewThreads;
     _unifiedItemsFilePath = filePath;
     _unifiedItemsTargetId = activeTargetId;
     _unifiedItemsAnchor = activeAnchor;
@@ -2997,6 +3230,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (identical(_splitItemsHunks, state.hunks) &&
         identical(_splitItemsRows, state.splitRowsByHunk) &&
         identical(_splitItemsComments, state.reviewComments) &&
+        identical(_splitItemsReviewThreads, state.reviewThreads) &&
         _splitItemsFilePath == filePath &&
         _splitItemsTargetId == activeTargetId &&
         identical(_splitItemsAnchor, activeAnchor)) {
@@ -3019,6 +3253,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final items = <_SplitDiffItem>[];
     final indexByKey = <String, int>{};
     final seenCommentIds = <String>{};
+    final seenThreadIds = <String>{};
     for (var hunkIndex = 0; hunkIndex < state.hunks.length; hunkIndex++) {
       final hunk = state.hunks[hunkIndex];
       items.add(_SplitHunkHeaderItem(hunk.header));
@@ -3044,6 +3279,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
               items.add(_SplitCommentCardItem(draft));
             }
           }
+          for (final thread in state.reviewThreadsForLine(
+            filePath,
+            lineNumber: left.oldLine!,
+            side: 'old',
+          )) {
+            if (seenThreadIds.add(thread.id)) {
+              indexByKey['prThread.${thread.id}'] = items.length;
+              items.add(_SplitPrReviewThreadItem(thread));
+            }
+          }
         }
         if (right != null && right.newLine != null) {
           for (final draft in state.commentsForLine(
@@ -3054,6 +3299,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
             if (seenCommentIds.add(draft.id)) {
               indexByKey['comment.${draft.id}'] = items.length;
               items.add(_SplitCommentCardItem(draft));
+            }
+          }
+          for (final thread in state.reviewThreadsForLine(
+            filePath,
+            lineNumber: right.newLine!,
+            side: 'new',
+          )) {
+            if (seenThreadIds.add(thread.id)) {
+              indexByKey['prThread.${thread.id}'] = items.length;
+              items.add(_SplitPrReviewThreadItem(thread));
             }
           }
         }
@@ -3074,10 +3329,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
         }
       }
     }
+    for (final thread in state.reviewThreadsForFile(filePath)) {
+      if (seenThreadIds.add(thread.id)) {
+        indexByKey['prThread.${thread.id}'] = items.length;
+        items.add(_SplitPrReviewThreadItem(thread));
+      }
+    }
 
     _splitItemsHunks = state.hunks;
     _splitItemsRows = state.splitRowsByHunk;
     _splitItemsComments = state.reviewComments;
+    _splitItemsReviewThreads = state.reviewThreads;
     _splitItemsFilePath = filePath;
     _splitItemsTargetId = activeTargetId;
     _splitItemsAnchor = activeAnchor;
@@ -3086,12 +3348,56 @@ class _GitDiffTabState extends State<GitDiffTab> {
     return items;
   }
 
+  Widget _buildInlinePrThreadCard(
+    GitDiffState state,
+    PrReviewThreadView thread, {
+    required bool canMutate,
+  }) {
+    final canSendToAgent =
+        widget.onSendReviewBatch != null || widget.onQuoteFromFile != null;
+    return InlinePrReviewThreadCard(
+      key: ValueKey('prThread.${thread.id}'),
+      thread: thread,
+      canMutate: canMutate,
+      isBusy: state.isThreadPending(thread.id),
+      isSelected: state.selectedReviewThreadId == thread.id,
+      isQueuedForAutoFix: state.isThreadAutoFixDispatched(thread.id),
+      errorText: state.threadErrorFor(thread.id),
+      initialReplyText: _remoteThreadReplyDrafts[thread.id] ?? '',
+      onReplyDraftChanged: (text) {
+        if (text.isEmpty) {
+          _remoteThreadReplyDrafts.remove(thread.id);
+        } else {
+          _remoteThreadReplyDrafts[thread.id] = text;
+        }
+      },
+      onReply: canMutate
+          ? (body, {required bool alsoResolve}) => _cubit.replyToReviewThread(
+              threadId: thread.id,
+              body: body,
+              alsoResolve: alsoResolve,
+            )
+          : null,
+      onToggleResolved: canMutate
+          ? (resolved) => _cubit.toggleReviewThreadResolved(
+              threadId: thread.id,
+              resolved: resolved,
+            )
+          : null,
+      onSendToAgent: canSendToAgent
+          ? () => _handleSendPrThreadToAgent(state, thread)
+          : null,
+      onDismissError: () => _cubit.clearThreadError(thread.id),
+    );
+  }
+
   Widget _buildUnifiedDiffView(
     BuildContext context,
     GitDiffState state, {
     required String language,
     required CodeHighlightPalette palette,
     required TextStyle baseStyle,
+    required bool canMutate,
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
@@ -3228,6 +3534,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           _tabFocusNode.requestFocus();
                         },
                       ),
+                    _UnifiedPrReviewThreadItem(:final thread) =>
+                      _buildInlinePrThreadCard(
+                        state,
+                        thread,
+                        canMutate: canMutate,
+                      ),
                   };
                 },
               ),
@@ -3244,6 +3556,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     required String language,
     required CodeHighlightPalette palette,
     required TextStyle baseStyle,
+    required bool canMutate,
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
@@ -3395,6 +3708,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 setState(_clearEditorDraft);
                 _tabFocusNode.requestFocus();
               },
+            ),
+            _SplitPrReviewThreadItem(:final thread) => _buildInlinePrThreadCard(
+              state,
+              thread,
+              canMutate: canMutate,
             ),
           };
         },
@@ -3675,6 +3993,7 @@ class _ChangedFileTile extends StatelessWidget {
   final GitChangedFileView file;
   final bool active;
   final int commentCount;
+  final int unresolvedPrReviewCount;
   final VoidCallback onTap;
 
   const _ChangedFileTile({
@@ -3682,6 +4001,7 @@ class _ChangedFileTile extends StatelessWidget {
     required this.file,
     required this.active,
     this.commentCount = 0,
+    this.unresolvedPrReviewCount = 0,
     required this.onTap,
   });
 
@@ -3794,28 +4114,55 @@ class _ChangedFileTile extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (commentCount > 0) ...[
+                  if (commentCount > 0 || unresolvedPrReviewCount > 0) ...[
                     const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sa.primary,
-                        borderRadius: BorderRadius.circular(
-                          SaTokens.radiusFull,
+                    if (unresolvedPrReviewCount > 0)
+                      Container(
+                        key: Key('shell.gitDiff.fileReviewBadge.${file.path}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.statusWarningSurface,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusFull,
+                          ),
+                          border: Border.all(color: tokens.statusWarningBorder),
+                        ),
+                        child: Text(
+                          '$unresolvedPrReviewCount',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.statusWarning,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
-                      child: Text(
-                        '$commentCount',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
-                          color: sa.onPrimary,
+                    if (unresolvedPrReviewCount > 0 && commentCount > 0)
+                      const SizedBox(width: 4),
+                    if (commentCount > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: sa.primary,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusFull,
+                          ),
+                        ),
+                        child: Text(
+                          '$commentCount',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: sa.onPrimary,
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ],
               ),

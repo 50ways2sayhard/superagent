@@ -4,6 +4,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type {
+  GovernanceSummarySourceDisplay,
+  GovernanceSummaryView,
   InstalledPluginManifest,
   IntegrationAuthBeginResult,
   IntegrationAuthCallbackInput,
@@ -36,6 +38,8 @@ import {
   cancelExternalWatchById,
   cancelPendingWakeupById,
   cancelPendingWakeupsForOwner,
+  countExternalWatches,
+  countScheduledWakeups,
   deliverSessionNotice,
   getExternalWatchById,
   handleIncomingWebhookEvent,
@@ -685,6 +689,11 @@ export interface Hub extends Inspector {
     ev: NormalizedWebhookEvent,
   ): { matched: number; disposition: string }
   listIntegrations(): RedactedIntegrationView[]
+  governanceSummary(by?: {
+    login: string
+    admin: boolean
+    scope?: UserScope
+  }): GovernanceSummaryView
   integrationDrivers(): IntegrationDriverDescriptor[]
   installedPlugins(): Promise<InstalledPluginManifest[]>
   previewPluginInstall(input: {
@@ -3103,6 +3112,58 @@ export function openHub(opts: HubOptions): Hub {
   }
 
   const listIntegrations = (): RedactedIntegrationView[] => c.integrations?.list() ?? []
+
+  const governanceSummary = (by?: {
+    login: string
+    admin: boolean
+    scope?: UserScope
+  }): GovernanceSummaryView => {
+    const scopedLogin = by && !isGlobalDebugCaller(by) ? by.login.trim() : undefined
+    const activeWatchCount = countExternalWatches(c.db, {
+      ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+      status: 'active',
+    })
+    const pendingWakeupCount = countScheduledWakeups(c.db, {
+      ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+      status: 'pending',
+    })
+    const optStr = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string') return undefined
+      const t = raw.trim()
+      return t.length > 0 ? t : undefined
+    }
+    const sourceMap = new Map<string, GovernanceSummarySourceDisplay>()
+    for (const intg of listIntegrations()) {
+      if (intg.kind !== 'plugin') continue
+      const src = optStr(intg.status.pluginMeta?.sourceName)?.toLowerCase()
+      if (!src) continue
+      const base = intg.status.pluginMeta?.display
+      const rawOverride = intg.settings?.display
+      const override =
+        rawOverride && typeof rawOverride === 'object' && !Array.isArray(rawOverride)
+          ? (rawOverride as Record<string, unknown>)
+          : undefined
+      const label = optStr(override?.label) ?? optStr(base?.label) ?? intg.name
+      const avatar = optStr(override?.avatar) ?? optStr(base?.avatar)
+      const accentColorHex = optStr(override?.accentColor) ?? optStr(base?.accentColor)
+      const humanChannel = intg.status.pluginMeta?.humanChannel
+      sourceMap.set(src, {
+        source: src,
+        label,
+        ...(avatar !== undefined ? { avatar } : {}),
+        ...(accentColorHex !== undefined ? { accentColorHex } : {}),
+        ...(humanChannel !== undefined ? { humanChannel } : {}),
+        integrationId: intg.id,
+      })
+    }
+    return {
+      cronCount: cronList.length,
+      pendingWakeupCount,
+      activeWatchCount,
+      hooksSupported: true,
+      pluginSources: [...sourceMap.values()],
+    }
+  }
   const integrationDrivers = (): IntegrationDriverDescriptor[] => c.integrations?.drivers() ?? []
   const installedPlugins = async (): Promise<InstalledPluginManifest[]> =>
     (await c.integrations?.installedPlugins?.()) ?? []
@@ -4477,6 +4538,7 @@ export function openHub(opts: HubOptions): Hub {
       reason?: string
     }) => clearSnooze(c, args),
     listIntegrations,
+    governanceSummary,
     integrationDrivers,
     installedPlugins,
     previewPluginInstall,
@@ -4646,6 +4708,7 @@ export function openHub(opts: HubOptions): Hub {
     runCronJobNow,
     receiveWebhookEvent,
     listIntegrations,
+    governanceSummary,
     integrationDrivers,
     installedPlugins,
     previewPluginInstall,
