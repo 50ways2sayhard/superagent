@@ -756,6 +756,12 @@ void main() {
       );
       expect(
         FileBrowserCubit.launchConfigWorkspaceRoot(
+          '/repo/app/.SUPERAGENT/LAUNCH.JSON',
+        ),
+        isNull,
+      );
+      expect(
+        FileBrowserCubit.launchConfigWorkspaceRoot(
           r'C:\repo\app\.SUPERAGENT\LAUNCH.JSON',
         ),
         'C:/repo/app',
@@ -839,7 +845,7 @@ void main() {
       final canonicalFormatted =
           '${const JsonEncoder.withIndent('  ').convert(jsonDecode(updatedJson))}\n';
       fs.onReadFile = (path, {maxBytes}) async {
-        if (path == launchPath) {
+        if (path == launchPath && transport.calls.isNotEmpty) {
           return FsFilePreviewView(
             name: 'launch.json',
             path: launchPath,
@@ -872,6 +878,73 @@ void main() {
       expect(cubit.state.preview?.content, canonicalFormatted);
       expect(cubit.state.draftContent, canonicalFormatted);
       expect(cubit.state.saveError, isNull);
+    });
+
+    test('saveDraft detects external mtime conflict on .superagent/launch.json and honors force', () async {
+      const launchPath = '/repo/app/.superagent/launch.json';
+      final fs = FakeWorkspaceFsRepository();
+      fs.fsListings['/repo/app'] = const FsListingView(
+        path: '/repo/app',
+        home: '/Users/alice',
+        parent: '/repo',
+        entries: [],
+      );
+      fs.filePreviews[launchPath] = const FsFilePreviewView(
+        name: 'launch.json',
+        path: launchPath,
+        sizeBytes: 44,
+        mtimeMs: 1000,
+        kind: 'text',
+        encoding: 'utf8',
+        truncated: false,
+        content: '{"version":1,"autoVerify":true,"servers":[]}\n',
+      );
+      final transport = FakeTransport();
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        previewRepository: TransportPreviewRepository(transport),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: true,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+        initialPreviewPath: launchPath,
+      );
+      await pumpEventQueue();
+
+      cubit.enterEditMode();
+      const updatedJson =
+          '{"version":1,"autoVerify":false,"servers":[{"name":"web","command":"npm run dev","port":3000}]}';
+      cubit.updateDraft(updatedJson);
+
+      // Simulate external disk edit before save.
+      fs.filePreviews[launchPath] = const FsFilePreviewView(
+        name: 'launch.json',
+        path: launchPath,
+        sizeBytes: 45,
+        mtimeMs: 9999,
+        kind: 'text',
+        encoding: 'utf8',
+        truncated: false,
+        content: '{"version":1,"autoVerify":false,"servers":[]}\n',
+      );
+
+      final blocked = await cubit.saveDraft();
+      expect(blocked, isFalse);
+      expect(cubit.state.hasConflict, isTrue);
+      expect(cubit.state.saveError?.code, 'FILE_CONFLICT');
+      expect(transport.calls, isEmpty);
+
+      // Force overwrite bypasses the mtime check.
+      final forced = await cubit.saveDraft(force: true);
+      expect(forced, isTrue);
+      expect(cubit.state.hasConflict, isFalse);
+      expect(cubit.state.saveError, isNull);
+      expect(transport.calls, ['preview/save-config:true']);
     });
 
     test('saveDraft rejects invalid .superagent/launch.json before calling preview/save-config or fs/write', () async {
@@ -911,15 +984,38 @@ void main() {
       await pumpEventQueue();
 
       cubit.enterEditMode();
-      cubit.updateDraft('{not valid json');
-      expect(await cubit.saveDraft(), isFalse);
-      expect(cubit.state.saveError?.code, 'INVALID_LAUNCH_CONFIG');
-      expect(transport.calls, isEmpty);
-
-      cubit.updateDraft('{"version":2,"servers":[]}');
-      expect(await cubit.saveDraft(), isFalse);
-      expect(cubit.state.saveError?.code, 'INVALID_LAUNCH_CONFIG');
-      expect(transport.calls, isEmpty);
+      final invalidDrafts = [
+        '{not valid json',
+        '{"version":2,"servers":[]}',
+        '{"version":1,"servers":[],"unknownRoot":true}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"readyTimeoutMs":"5000"}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"cwd":123}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"url":123}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"framework":123}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"readyPath":false}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"autoVerify":"yes"}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"env":{"PORT":3000}}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"env":"invalid"}]}',
+        '{"version":1,"servers":[{"name":"web","command":"npm run dev","port":3000,"extraField":"keep"}]}',
+      ];
+      for (final draft in invalidDrafts) {
+        cubit.updateDraft(draft);
+        expect(
+          await cubit.saveDraft(),
+          isFalse,
+          reason: 'should reject: $draft',
+        );
+        expect(
+          cubit.state.saveError?.code,
+          'INVALID_LAUNCH_CONFIG',
+          reason: 'expected INVALID_LAUNCH_CONFIG for: $draft',
+        );
+        expect(
+          transport.calls,
+          isEmpty,
+          reason: 'must not call backend: $draft',
+        );
+      }
     });
   });
 }

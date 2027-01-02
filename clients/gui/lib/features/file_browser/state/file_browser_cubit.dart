@@ -275,68 +275,173 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
       _explicitPreviewRepo ??
       _sessionPort?.currentSession.repositories?.preview;
 
+  static const Set<String> _allowedLaunchConfigRootKeys = {
+    'version',
+    'autoVerify',
+    'servers',
+  };
+
+  static const Set<String> _allowedLaunchServerKeys = {
+    'name',
+    'framework',
+    'command',
+    'cwd',
+    'port',
+    'url',
+    'env',
+    'readyPath',
+    'readyTimeoutMs',
+    'autoVerify',
+  };
+
   /// Returns the owning workspace root when [filePath] targets
   /// `<workspaceRoot>/.superagent/launch.json`, or `null` otherwise.
+  ///
+  /// Uses exact lowercase matching on POSIX paths so distinct filenames on
+  /// case-sensitive filesystems (e.g. `.SUPERAGENT/LAUNCH.JSON` on Linux) are
+  /// not redirected to `.superagent/launch.json`.
   static String? launchConfigWorkspaceRoot(String filePath) {
+    final isWindowsPath =
+        filePath.contains('\\') ||
+        (filePath.length >= 3 &&
+            filePath[1] == ':' &&
+            (filePath[2] == '/' || filePath[2] == '\\'));
     final normalized = filePath.replaceAll('\\', '/');
     const suffix = '/.superagent/launch.json';
     if (normalized.length <= suffix.length) return null;
-    if (!normalized.toLowerCase().endsWith(suffix)) return null;
+    final matches = isWindowsPath
+        ? normalized.toLowerCase().endsWith(suffix)
+        : normalized.endsWith(suffix);
+    if (!matches) return null;
     return normalized.substring(0, normalized.length - suffix.length);
   }
 
   static ({LaunchConfigView? config, String? error}) _parseLaunchConfigDraft(
     String draft,
   ) {
-    final Object? decoded;
     try {
-      decoded = jsonDecode(draft);
+      final Object? decoded = jsonDecode(draft);
+      if (decoded is! Map<String, dynamic>) {
+        return (config: null, error: 'launch.json 格式无效：根节点必须是 JSON 对象');
+      }
+      for (final key in decoded.keys) {
+        if (!_allowedLaunchConfigRootKeys.contains(key)) {
+          return (config: null, error: 'launch.json 格式无效：包含不支持的字段 "$key"');
+        }
+      }
+      final version = decoded['version'];
+      if (version != null && (version is! int || version != 1)) {
+        return (config: null, error: 'launch.json 格式无效：version 必须为 1');
+      }
+      final autoVerify = decoded['autoVerify'];
+      if (autoVerify != null && autoVerify is! bool) {
+        return (config: null, error: 'launch.json 格式无效：autoVerify 必须为布尔值');
+      }
+      final rawServers = decoded['servers'];
+      if (rawServers is! List) {
+        return (config: null, error: 'launch.json 格式无效：servers 必须为数组');
+      }
+      for (var i = 0; i < rawServers.length; i++) {
+        final item = rawServers[i];
+        if (item is! Map<String, dynamic>) {
+          return (config: null, error: 'launch.json 格式无效：servers[$i] 必须是对象');
+        }
+        for (final key in item.keys) {
+          if (!_allowedLaunchServerKeys.contains(key)) {
+            return (
+              config: null,
+              error: 'launch.json 格式无效：servers[$i] 包含不支持的字段 "$key"',
+            );
+          }
+        }
+        final name = item['name'];
+        if (name is! String || name.trim().isEmpty) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].name 必须为非空字符串',
+          );
+        }
+        final command = item['command'];
+        if (command is! String || command.trim().isEmpty) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].command 必须为非空字符串',
+          );
+        }
+        final port = item['port'];
+        if (port is! int || port < 1 || port > 65535) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].port 必须为 1-65535 的整数',
+          );
+        }
+        final cwd = item['cwd'];
+        if (cwd != null && cwd is! String) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].cwd 必须为字符串',
+          );
+        }
+        final url = item['url'];
+        if (url != null && url is! String) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].url 必须为字符串',
+          );
+        }
+        final framework = item['framework'];
+        if (framework != null && framework is! String) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].framework 必须为字符串',
+          );
+        }
+        final readyPath = item['readyPath'];
+        if (readyPath != null && readyPath is! String) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].readyPath 必须为字符串',
+          );
+        }
+        final readyTimeoutMs = item['readyTimeoutMs'];
+        if (readyTimeoutMs != null &&
+            (readyTimeoutMs is! int || readyTimeoutMs < 1)) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].readyTimeoutMs 必须为正整数',
+          );
+        }
+        final serverAutoVerify = item['autoVerify'];
+        if (serverAutoVerify != null && serverAutoVerify is! bool) {
+          return (
+            config: null,
+            error: 'launch.json 格式无效：servers[$i].autoVerify 必须为布尔值',
+          );
+        }
+        final rawEnv = item['env'];
+        if (rawEnv != null) {
+          if (rawEnv is! Map<String, dynamic>) {
+            return (
+              config: null,
+              error: 'launch.json 格式无效：servers[$i].env 必须为字符串键值对象',
+            );
+          }
+          for (final entry in rawEnv.entries) {
+            if (entry.value is! String) {
+              return (
+                config: null,
+                error: 'launch.json 格式无效：servers[$i].env.${entry.key} 必须为字符串',
+              );
+            }
+          }
+        }
+      }
+      return (config: LaunchConfigView.fromJson(decoded), error: null);
     } on FormatException catch (e) {
       return (config: null, error: 'launch.json 格式无效：${e.message}');
+    } catch (e) {
+      return (config: null, error: 'launch.json 格式无效：$e');
     }
-    if (decoded is! Map<String, dynamic>) {
-      return (config: null, error: 'launch.json 格式无效：根节点必须是 JSON 对象');
-    }
-    final version = decoded['version'];
-    if (version != null && version != 1) {
-      return (config: null, error: 'launch.json 格式无效：version 必须为 1');
-    }
-    final autoVerify = decoded['autoVerify'];
-    if (autoVerify != null && autoVerify is! bool) {
-      return (config: null, error: 'launch.json 格式无效：autoVerify 必须为布尔值');
-    }
-    final rawServers = decoded['servers'];
-    if (rawServers is! List) {
-      return (config: null, error: 'launch.json 格式无效：servers 必须为数组');
-    }
-    for (var i = 0; i < rawServers.length; i++) {
-      final item = rawServers[i];
-      if (item is! Map<String, dynamic>) {
-        return (config: null, error: 'launch.json 格式无效：servers[$i] 必须是对象');
-      }
-      final name = item['name'];
-      if (name is! String || name.trim().isEmpty) {
-        return (
-          config: null,
-          error: 'launch.json 格式无效：servers[$i].name 必须为非空字符串',
-        );
-      }
-      final command = item['command'];
-      if (command is! String || command.trim().isEmpty) {
-        return (
-          config: null,
-          error: 'launch.json 格式无效：servers[$i].command 必须为非空字符串',
-        );
-      }
-      final port = item['port'];
-      if (port is! int || port < 1 || port > 65535) {
-        return (
-          config: null,
-          error: 'launch.json 格式无效：servers[$i].port 必须为 1-65535 的整数',
-        );
-      }
-    }
-    return (config: LaunchConfigView.fromJson(decoded), error: null);
   }
 
   /// Pure boundary check: true when [path] is equal to or strictly inside [boundary].
@@ -791,6 +896,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
         selectedPath: selectedPath,
         preview: preview,
         draft: draft,
+        force: force,
       );
     }
     emit(state.copyWith(saving: true, clearSaveError: true));
@@ -875,6 +981,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     required String selectedPath,
     required FsFilePreviewView preview,
     required String draft,
+    required bool force,
   }) async {
     final previewPath = preview.path;
     final parsed = _parseLaunchConfigDraft(draft);
@@ -894,6 +1001,33 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
 
     emit(state.copyWith(saving: true, clearSaveError: true));
     try {
+      if (!force) {
+        FsFilePreviewView? current;
+        try {
+          current = await repo.readFile(path: previewPath);
+        } on SuperAgentApiException catch (e) {
+          if (e.status != 404) rethrow;
+        }
+        if (isClosed ||
+            state.selectedFilePath != selectedPath ||
+            state.preview?.path != previewPath) {
+          return false;
+        }
+        if (current != null && current.mtimeMs != preview.mtimeMs) {
+          emit(
+            state.copyWith(
+              saving: false,
+              hasConflict: true,
+              saveError: const FileBrowserError(
+                message: '文件已在外部被修改，请重新加载或强制覆盖',
+                retryable: false,
+                code: 'FILE_CONFLICT',
+              ),
+            ),
+          );
+          return false;
+        }
+      }
       await previewRepo.saveConfig(
         path: workspaceRoot,
         config: parsed.config!,
