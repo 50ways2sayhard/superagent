@@ -13,6 +13,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../governance/state/governance_bloc.dart';
+import '../../governance/ui/shared/governance_slice_activation_mixin.dart';
 import '../../insights/state/insights_bloc.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../state/plans_bloc.dart';
@@ -81,7 +82,8 @@ class PlanDetailPaneData {
   });
 }
 
-class _PlanDetailPaneState extends State<PlanDetailPane> {
+class _PlanDetailPaneState extends State<PlanDetailPane>
+    with GovernanceSliceActivationMixin<PlanDetailPane> {
   static const _requiredSlices = {GovernanceSlice.watches};
   late _PlanDetailMode _mode;
   String? _selectedStepKey;
@@ -95,8 +97,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
   Timer? _hooksScrollFollowupTimer;
-  GovernanceBloc? _govBloc;
-  bool _slicesActivated = false;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
       plan.status == PlanStatus.pendingAcceptance ||
@@ -143,12 +146,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _boardCubit = nextBoardCubit;
     }
     _syncTicketDepsArchiveView();
-    final bloc = context.read<GovernanceBloc?>();
-    _govBloc = bloc;
-    if (!_slicesActivated && bloc != null) {
-      _slicesActivated = true;
-      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
-    }
   }
 
   @override
@@ -175,10 +172,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
 
   @override
   void dispose() {
-    final bloc = _govBloc;
-    if (_slicesActivated && bloc != null && !bloc.isClosed) {
-      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
-    }
     _hooksScrollFollowupTimer?.cancel();
     _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
     _blueprintScrollController.dispose();

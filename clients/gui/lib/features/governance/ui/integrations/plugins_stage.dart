@@ -16,6 +16,7 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import 'integration_stage_feedback.dart';
 import 'plugin_auth_dialog.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -49,7 +50,8 @@ class PluginsStage extends StatefulWidget {
   State<PluginsStage> createState() => _PluginsStageState();
 }
 
-class _PluginsStageState extends State<PluginsStage> {
+class _PluginsStageState extends State<PluginsStage>
+    with GovernanceSliceActivationMixin<PluginsStage> {
   static const _requiredSlices = {
     GovernanceSlice.integrations,
     GovernanceSlice.watches,
@@ -58,8 +60,9 @@ class _PluginsStageState extends State<PluginsStage> {
   String? _selectedPluginId;
   bool _enableAfterSave = false;
   late final IntegrationStageFeedbackTracker _feedback;
-  GovernanceBloc? _govBloc;
-  bool _slicesActivated = false;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   static bool _isPluginItem(IntegrationView item) => !item.isMcp;
 
@@ -67,26 +70,6 @@ class _PluginsStageState extends State<PluginsStage> {
   void initState() {
     super.initState();
     _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final bloc = context.read<GovernanceBloc?>();
-    _govBloc = bloc;
-    if (!_slicesActivated && bloc != null) {
-      _slicesActivated = true;
-      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
-    }
-  }
-
-  @override
-  void dispose() {
-    final bloc = _govBloc;
-    if (_slicesActivated && bloc != null && !bloc.isClosed) {
-      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
-    }
-    super.dispose();
   }
 
   void _reconcileGovernance(GovernanceState next) {

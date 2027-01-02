@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
+import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
@@ -16,9 +20,11 @@ import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage
 import 'package:superagent_gui/features/governance/ui/projects/projects_stage.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/stages/cron_stage.dart';
+import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/plans/ui/plan_detail_view.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/center/center_stage_header.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/ticket_inspector_pane.dart';
@@ -136,8 +142,8 @@ FakeTransport _seededTransport() {
       startedAt: 1700000000000,
     ),
   ];
-  fake.currentIntegrations = const [
-    IntegrationView(
+  fake.currentIntegrations = <IntegrationView>[
+    const IntegrationView(
       id: 'lark-bot',
       kind: 'plugin',
       name: 'Lark Bot',
@@ -155,7 +161,7 @@ FakeTransport _seededTransport() {
         ),
       ),
     ),
-    IntegrationView(
+    const IntegrationView(
       id: 'mcp-gh',
       kind: 'mcp',
       name: 'GitHub MCP',
@@ -630,6 +636,348 @@ void main() {
           ),
           expectedOps: {'watches'},
         );
+      },
+    );
+
+    testWidgets(
+      'CenterStageHeader avoids flashing (0) for unloaded deferred slices and uses summary counts for cron',
+      (tester) async {
+        final layoutCubit = ShellLayoutCubit();
+        final conn = _buildConn(FakeTransport());
+        final gov = GovernanceBloc(connection: conn);
+        const unloadedState = GovernanceState(
+          cronJobsSlice: AsyncDataSlice<List<CronJobView>>(data: []),
+          hooksSlice: AsyncDataSlice<List<HookConfigView>>(data: []),
+          integrationsSlice: AsyncDataSlice<List<IntegrationView>>(data: []),
+          summaryCronCount: 2,
+          summaryActiveWatchCount: 1,
+          hasLoaded: true,
+        );
+        const loadedState = GovernanceState(
+          cronJobsSlice: AsyncDataSlice<List<CronJobView>>(
+            data: [
+              CronJobView(
+                job: 'nightly',
+                cron: '0 2 * * *',
+                prompt: 'Audit',
+                enabled: true,
+              ),
+              CronJobView(
+                job: 'paused',
+                cron: '0 3 * * *',
+                prompt: 'Paused',
+                enabled: false,
+              ),
+            ],
+            hasLoaded: true,
+          ),
+          hooksSlice: AsyncDataSlice<List<HookConfigView>>(
+            data: [
+              HookConfigView(
+                id: 'hk_1',
+                name: 'Run tests',
+                scope: 'global',
+                on: ['plan.completed'],
+                action: HookCommandActionView(command: 'npm test'),
+              ),
+            ],
+            hasLoaded: true,
+          ),
+          integrationsSlice: AsyncDataSlice<List<IntegrationView>>(
+            data: [
+              IntegrationView(
+                id: 'mcp-gh',
+                kind: 'mcp',
+                name: 'GitHub MCP',
+                enabled: true,
+              ),
+              IntegrationView(
+                id: 'plugin-discord',
+                kind: 'plugin',
+                name: 'Discord',
+                enabled: true,
+              ),
+            ],
+            hasLoaded: true,
+          ),
+          summaryCronCount: 2,
+          summaryActiveWatchCount: 1,
+          hasLoaded: true,
+        );
+
+        Future<void> pumpHeader(
+          NavSection section,
+          GovernanceState state,
+        ) async {
+          await tester.pumpWidget(
+            MultiBlocProvider(
+              providers: [
+                BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+                BlocProvider<ConnectionBloc>.value(value: conn),
+                BlocProvider<GovernanceBloc>.value(value: gov),
+              ],
+              child: MaterialApp(
+                theme: ThemeData.light().copyWith(
+                  extensions: const [AppVisualTokens.light],
+                ),
+                home: SaTheme(
+                  data: SaTokens.light,
+                  child: AppTheme(
+                    data: systemCjkLightDesktopTheme,
+                    child: Scaffold(
+                      body: CenterStageHeader(
+                        layout: ShellLayoutState(section: section),
+                        conn: const HubConnectionState(),
+                        gov: state,
+                        insights: const InsightsState(),
+                        board: const TicketBoardState(),
+                        sizeClass: WindowSizeClass.expanded,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+        }
+
+        // Before deferred slices hydrate: omit (0) on mcps/plugins/hooks and
+        // show summary-backed cron & watch counts without flashing 0 enabled.
+        await pumpHeader(NavSection.mcps, unloadedState);
+        expect(find.text('设置 · MCP 工具'), findsOneWidget);
+        expect(find.text('设置 · MCP 工具 (0)'), findsNothing);
+
+        await pumpHeader(NavSection.plugins, unloadedState);
+        expect(find.text('设置 · 插件'), findsOneWidget);
+        expect(find.text('设置 · 插件 (0)'), findsNothing);
+
+        await pumpHeader(NavSection.hooks, unloadedState);
+        expect(find.text('设置 · 生命周期钩子'), findsOneWidget);
+        expect(find.text('设置 · 生命周期钩子 (0)'), findsNothing);
+
+        await pumpHeader(NavSection.cron, unloadedState);
+        expect(find.text('2 个定时任务 · 1 个监听'), findsOneWidget);
+
+        // Once deferred slices load: show accurate counts everywhere.
+        await pumpHeader(NavSection.mcps, loadedState);
+        expect(find.text('设置 · MCP 工具 (1)'), findsOneWidget);
+
+        await pumpHeader(NavSection.plugins, loadedState);
+        expect(find.text('设置 · 插件 (1)'), findsOneWidget);
+
+        await pumpHeader(NavSection.hooks, loadedState);
+        expect(find.text('设置 · 生命周期钩子 (1)'), findsOneWidget);
+
+        await pumpHeader(NavSection.cron, loadedState);
+        expect(find.text('2 个定时任务 · 1 启用 · 1 个监听'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        unawaited(layoutCubit.close());
+        unawaited(gov.close());
+        unawaited(conn.close());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'GovernanceSliceActivationMixin transfers slice refcounts cleanly when ancestor GovernanceBloc is replaced',
+      (tester) async {
+        final transportA = _seededTransport();
+        final connA = _buildConn(transportA);
+        final govA = GovernanceBloc(
+          connection: connA,
+          remoteChangeDebounce: const Duration(milliseconds: 20),
+        );
+
+        final transportB = _seededTransport();
+        final connB = _buildConn(transportB);
+        final govB = GovernanceBloc(
+          connection: connB,
+          remoteChangeDebounce: const Duration(milliseconds: 20),
+        );
+
+        connA.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:4318',
+            token: 'tok-a',
+          ),
+        );
+        connB.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:4319',
+            token: 'tok-b',
+          ),
+        );
+        await _until(govA, (s) => s.hasLoaded);
+        await _until(govB, (s) => s.hasLoaded);
+        transportA.calls.clear();
+        transportB.calls.clear();
+
+        final sc = ScrollController();
+
+        Future<void> mountWith(ConnectionBloc conn, GovernanceBloc gov) async {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              govBloc: gov,
+              connBloc: conn,
+              child: HooksStage(
+                conn: conn.state,
+                gov: gov.state,
+                scrollController: sc,
+              ),
+            ),
+          );
+          await tester.pump();
+        }
+
+        // 1. Mount under govA -> hydrates govA's hooks + hookRuns.
+        await mountWith(connA, govA);
+        await _until(govA, (s) => s.hooksSlice.hasLoaded);
+        expect(transportA.calls, containsAll(['hooks', 'hooks/runs']));
+        expect(transportB.calls, isEmpty);
+
+        // 2. Replace ancestor GovernanceBloc with govB -> govA must be
+        // deactivated and govB must be activated.
+        transportA.calls.clear();
+        transportB.calls.clear();
+        await mountWith(connB, govB);
+        await _until(govB, (s) => s.hooksSlice.hasLoaded);
+        expect(transportB.calls, containsAll(['hooks', 'hooks/runs']));
+
+        // Remote hooks change on govA must NOT refetch hooks (proves govA's
+        // refcount returned to 0 with no leak).
+        transportA.calls.clear();
+        transportA.emitHubChange('hooks');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(_govRpcCalls(transportA), isEmpty);
+
+        // Remote hooks change on govB MUST refetch hooks (govB is active).
+        transportB.calls.clear();
+        transportB.emitHubChange('hooks');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(transportB.calls, contains('hooks'));
+
+        // 3. Unmount -> govB must be deactivated.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        transportB.calls.clear();
+        transportB.emitHubChange('hooks');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(_govRpcCalls(transportB), isEmpty);
+
+        sc.dispose();
+        unawaited(govA.close());
+        unawaited(connA.close());
+        unawaited(govB.close());
+        unawaited(connB.close());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'SuperAgentGuiApp SourceDisplayScope hydrates from summaryPluginSources and stays in sync after PluginsStage mutation',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _seededTransport();
+        final conn = _buildConn(fake);
+        final gov = GovernanceBloc(connection: conn);
+        final layoutCubit = ShellLayoutCubit();
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:4318',
+            token: 'tok',
+          ),
+        );
+        await _until(gov, (s) => s.hasLoaded);
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            governanceBloc: gov,
+            layoutCubit: layoutCubit,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Initial load: SourceDisplayScope resolves plugin metadata from
+        // summaryPluginSources with zero `integrations` RPC calls.
+        expect(fake.calls.where((c) => c == 'integrations'), isEmpty);
+        final initialCtx = tester.element(
+          find.byKey(const Key('shell.centerStageHeader')),
+        );
+        final initialMeta = SourceDisplayScope.maybeOf(initialCtx)
+            ?.resolve('lark');
+        expect(initialMeta, isNotNull);
+        expect(initialMeta!.label, '飞书');
+        expect(initialMeta.avatar, '🐦');
+        expect(initialMeta.accentColorHex, '#3370FF');
+
+        // Navigate to PluginsStage -> activates & hydrates integrations slice.
+        layoutCubit.selectSection(NavSection.plugins);
+        await tester.pump();
+        await _until(gov, (s) => s.integrationsSlice.hasLoaded);
+        await tester.pump();
+        expect(find.byType(PluginsStage), findsOneWidget);
+        expect(fake.calls.where((c) => c == 'integrations'), hasLength(1));
+
+        // Mutate the plugin's display metadata while PluginsStage is mounted.
+        const updatedPlugin = IntegrationView(
+          id: 'lark-bot',
+          kind: 'plugin',
+          name: 'Lark Bot',
+          enabled: true,
+          settings: {
+            'display': {
+              'label': '飞书告警',
+              'avatar': '🛰️',
+              'accentColor': '#00AA88',
+            },
+          },
+          status: IntegrationRuntimeStatusView(
+            state: 'connected',
+            pluginMeta: PluginRuntimeMetaView(
+              name: 'lark-cli',
+              sourceName: 'lark',
+              humanChannel: true,
+              display: PluginDisplayMetaView(label: 'Lark', avatar: '🐦'),
+            ),
+          ),
+        );
+        gov.add(const GovernanceIntegrationSaved(integration: updatedPlugin));
+        await _until(
+          gov,
+          (s) =>
+              s.summaryPluginSources?.any(
+                (p) => p.source == 'lark' && p.label == '飞书告警',
+              ) ??
+              false,
+        );
+        await tester.pump();
+
+        // SourceDisplayScope reflects the updated metadata immediately.
+        final updatedCtx = tester.element(find.byType(PluginsStage));
+        final updatedMeta = SourceDisplayScope.maybeOf(updatedCtx)
+            ?.resolve('lark');
+        expect(updatedMeta, isNotNull);
+        expect(updatedMeta!.label, '飞书告警');
+        expect(updatedMeta.avatar, '🛰️');
+        expect(updatedMeta.accentColorHex, '#00AA88');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 500));
+        unawaited(layoutCubit.close());
+        unawaited(gov.close());
+        unawaited(conn.close());
+        await tester.pump();
       },
     );
   });

@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
@@ -13,6 +12,7 @@ import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/semantic_heading.dart';
+import '../shared/governance_slice_activation_mixin.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
@@ -71,7 +71,8 @@ class RoleEditorCard extends StatefulWidget {
   State<RoleEditorCard> createState() => _RoleEditorCardState();
 }
 
-class _RoleEditorCardState extends State<RoleEditorCard> {
+class _RoleEditorCardState extends State<RoleEditorCard>
+    with GovernanceSliceActivationMixin<RoleEditorCard> {
   static const _customModelSentinel = '__custom_model__';
 
   static const _collabOptionLabels = <String, String>{
@@ -127,9 +128,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   String? _formError;
   late _RoleFormSnapshot _baselineSnapshot;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
-  GovernanceBloc? _govBloc;
-  bool _slicesActivated = false;
   static const _requiredSlices = {GovernanceSlice.integrations};
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   bool _checkDirty() => _isDirty;
 
@@ -197,12 +199,6 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bloc = context.read<GovernanceBloc?>();
-    _govBloc = bloc;
-    if (!_slicesActivated && bloc != null) {
-      _slicesActivated = true;
-      bloc.add(const GovernanceSlicesActivated(_requiredSlices));
-    }
     final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
     if (!identical(_dirtyRegistry, nextRegistry)) {
       _dirtyRegistry?.unregister(_checkDirty);
@@ -267,10 +263,6 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
 
   @override
   void dispose() {
-    final bloc = _govBloc;
-    if (_slicesActivated && bloc != null && !bloc.isClosed) {
-      bloc.add(const GovernanceSlicesDeactivated(_requiredSlices));
-    }
     _dirtyRegistry?.unregister(_checkDirty);
     _nameController.dispose();
     _avatarController.dispose();
