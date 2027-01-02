@@ -72,7 +72,7 @@ class ConversationPane<T> extends StatelessWidget {
             ? (loadingPlaceholder ??
                   const Center(child: AsyncLoadingIndicator(label: '正在加载会话…')))
             : ListenableBuilder(
-                listenable: coordinator,
+                listenable: coordinator.highlightedMessageKeyListenable,
                 builder: (ctx, _) => LazyConversationList<T>(
                   key: ValueKey<String>(slotId),
                   listKey: listKey,

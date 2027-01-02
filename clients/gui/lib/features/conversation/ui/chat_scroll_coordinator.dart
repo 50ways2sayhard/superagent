@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -72,7 +73,9 @@ class ChatScrollCoordinator extends ChangeNotifier {
   final Map<String, ChatPaginationAnchor> _paginationAnchors = {};
   final Map<String, ({double width, Map<int, double> extents})>
   _measuredExtentsBySlot = {};
-  String? _highlightedMessageKey;
+  final ValueNotifier<String?> _highlightedMessageKey = ValueNotifier<String?>(
+    null,
+  );
   Timer? _highlightTimer;
   String? _pendingInitialBottomSlot;
   bool _pendingScrollToBottom = false;
@@ -88,7 +91,9 @@ class ChatScrollCoordinator extends ChangeNotifier {
   String? _pendingUnreadCheckSlotId;
   bool _disposed = false;
 
-  String? get highlightedMessageKey => _highlightedMessageKey;
+  String? get highlightedMessageKey => _highlightedMessageKey.value;
+  ValueListenable<String?> get highlightedMessageKeyListenable =>
+      _highlightedMessageKey;
   bool get showScrollToBottom => _awayFromBottom || _unreadNewCount > 0;
   bool get hasUnreadBelow => _hasUnreadBelow || _unreadNewCount > 0;
   int get unreadNewCount => _unreadNewCount;
@@ -557,12 +562,12 @@ class ChatScrollCoordinator extends ChangeNotifier {
       ),
     );
     _highlightTimer?.cancel();
-    _highlightedMessageKey = targetId;
-    if (!_disposed) notifyListeners();
+    if (!_disposed) {
+      _highlightedMessageKey.value = targetId;
+    }
     _highlightTimer = Timer(ChatScrollConstants.highlightDuration, () {
       if (_disposed) return;
-      _highlightedMessageKey = null;
-      notifyListeners();
+      _highlightedMessageKey.value = null;
     });
   }
 
@@ -852,6 +857,7 @@ class ChatScrollCoordinator extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _highlightTimer?.cancel();
+    _highlightedMessageKey.dispose();
     for (final controller in _scrollControllers.values) {
       controller.dispose();
     }
