@@ -1,16 +1,20 @@
-// `superagent daemon <start|stop|restart|status>`: manage the local Hub process in the background.
+// `superagent daemon <start|stop|restart|status|logs>`: manage the local Hub process in the background.
 import { execFileSync, spawn } from 'node:child_process'
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  watch,
   writeFileSync,
+  type FSWatcher,
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parse } from 'yaml'
@@ -460,16 +464,198 @@ export async function startDaemon(
   )
 }
 
+const DEFAULT_LOG_TAIL_LINES = 100
+
+function parseTailLines(raw: string | undefined, defaultLines = DEFAULT_LOG_TAIL_LINES): number {
+  if (raw === undefined) return defaultLines
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) {
+    throw new UsageError(`invalid --tail "${raw}" (must be a positive integer)`)
+  }
+  const n = Number(trimmed)
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new UsageError(`invalid --tail "${raw}" (must be a positive integer)`)
+  }
+  return n
+}
+
+function readLogTailLines(
+  raw: string,
+  tailLines: number,
+): { lines: string[]; content: string; truncated: boolean } {
+  if (raw.length === 0) {
+    return { lines: [], content: '', truncated: false }
+  }
+  const normalized = raw.endsWith('\r\n')
+    ? raw.slice(0, -2)
+    : raw.endsWith('\n')
+      ? raw.slice(0, -1)
+      : raw
+  const allLines = normalized.split(/\r?\n/)
+  const truncated = allLines.length > tailLines
+  const lines = truncated ? allLines.slice(-tailLines) : allLines
+  const content = lines.length > 0 ? `${lines.join('\n')}\n` : ''
+  return { lines, content, truncated }
+}
+
+function isEnoent(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'ENOENT'
+  )
+}
+
+function inspectLogFile(logFile: string): { exists: true; size: number } | { exists: false } {
+  try {
+    const st = lstatSync(logFile)
+    if (st.isSymbolicLink()) {
+      throw new Error(`refusing to read symlinked log file ${logFile}`)
+    }
+    if (!st.isFile()) {
+      throw new Error(`log path ${logFile} is not a regular file`)
+    }
+    return { exists: true, size: st.size }
+  } catch (err) {
+    if (isEnoent(err)) return { exists: false }
+    throw err
+  }
+}
+
+async function followLogFile(logFile: string, initialOffset: number): Promise<number> {
+  let offset = initialOffset
+  let reading = false
+
+  const drain = () => {
+    if (reading) return
+    reading = true
+    try {
+      const info = inspectLogFile(logFile)
+      if (!info.exists) return
+      if (info.size < offset) offset = 0
+      if (info.size === offset) return
+      const bytesToRead = info.size - offset
+      const fd = openSync(logFile, 'r')
+      try {
+        const buf = Buffer.allocUnsafe(bytesToRead)
+        let total = 0
+        while (total < bytesToRead) {
+          const n = readSync(fd, buf, total, bytesToRead - total, offset + total)
+          if (n <= 0) break
+          total += n
+        }
+        if (total > 0) {
+          offset += total
+          process.stdout.write(buf.subarray(0, total).toString('utf8'))
+        }
+      } finally {
+        closeSync(fd)
+      }
+    } catch {
+      // Ignore transient read errors while following.
+    } finally {
+      reading = false
+    }
+  }
+
+  return new Promise<number>((resolveExit) => {
+    let watcher: FSWatcher | undefined
+    let closed = false
+
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      clearInterval(timer)
+      if (watcher) {
+        try {
+          watcher.close()
+        } catch {
+          // Ignore watcher close errors.
+        }
+      }
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+      resolveExit(130)
+    }
+
+    const onSignal = () => {
+      cleanup()
+    }
+
+    process.once('SIGINT', onSignal)
+    process.once('SIGTERM', onSignal)
+
+    try {
+      watcher = watch(logFile, () => drain())
+      watcher.on('error', () => {
+        // Fallback polling interval continues draining updates.
+      })
+    } catch {
+      // Fallback polling interval handles environments without fs.watch support.
+    }
+
+    const timer = setInterval(() => drain(), 100)
+  })
+}
+
 export async function daemon(o: Opts, rest: string[]): Promise<number> {
   const [sub, ...extra] = rest
-  if (!sub || extra.length > 0 || !['start', 'stop', 'restart', 'status'].includes(sub)) {
+  if (!sub || extra.length > 0 || !['start', 'stop', 'restart', 'status', 'logs'].includes(sub)) {
     throw new UsageError(
-      'superagent daemon <start|stop|restart|status> [--dir ~/.superagent] [--port <port>]',
+      'superagent daemon <start|stop|restart|status|logs> [--dir ~/.superagent] [--port <port>]',
     )
   }
   const dir = expandHome(o.dir ?? '~/.superagent')
+  const resolvedDir = resolve(dir)
   const pidFile = join(dir, 'hub.pid')
   const logFile = join(dir, 'hub.log')
+
+  if (sub === 'logs') {
+    if (o.json && o.follow) {
+      throw new UsageError('`superagent daemon logs --follow` cannot be combined with `--json`')
+    }
+    const tailLines = parseTailLines(o.tail, DEFAULT_LOG_TAIL_LINES)
+    const resolvedLogFile = join(resolvedDir, 'hub.log')
+    const info = inspectLogFile(resolvedLogFile)
+    if (!info.exists) {
+      if (o.json) {
+        print({
+          logFile: resolvedLogFile,
+          exists: false,
+          lines: [],
+          content: '',
+          truncated: false,
+        })
+        return 1
+      }
+      const startCmd = o.dir ? `superagent daemon start --dir ${dir}` : 'superagent daemon start'
+      console.error(
+        `hub log not found at ${resolvedLogFile}; start the background daemon with \`${startCmd}\` (foreground \`superagent serve\` writes logs to its own terminal)`,
+      )
+      return 1
+    }
+
+    const rawBuf = readFileSync(resolvedLogFile)
+    const { lines, content, truncated } = readLogTailLines(rawBuf.toString('utf8'), tailLines)
+    if (o.json) {
+      print({
+        logFile: resolvedLogFile,
+        exists: true,
+        lines,
+        content,
+        truncated,
+      })
+      return 0
+    }
+    if (content.length > 0) {
+      process.stdout.write(content)
+    }
+    if (o.follow) {
+      return followLogFile(resolvedLogFile, rawBuf.length)
+    }
+    return 0
+  }
 
   if (sub === 'status') {
     const { port, hubUrl } = resolveDaemonTarget(dir, o)
@@ -481,7 +667,7 @@ export async function daemon(o: Opts, rest: string[]): Promise<number> {
     const external = !managed && health.ok
     const effectivePid = managed ? pid : health.ok ? health.pid : undefined
     if (o.json) {
-      return print({
+      print({
         running,
         managed,
         external,
@@ -489,18 +675,24 @@ export async function daemon(o: Opts, rest: string[]): Promise<number> {
         port,
         hubUrl,
         dir,
-        logFile,
+        logFile: external ? null : logFile,
         ...(health.ok && health.mainSessionStatus
           ? { mainSessionStatus: health.mainSessionStatus }
           : {}),
         ...(health.ok && health.degradedReasons ? { degradedReasons: health.degradedReasons } : {}),
       })
+      return running ? 0 : 1
     }
     if (running) {
-      const origin = external ? 'external hub' : 'hub'
-      console.log(
-        `${origin} is running on ${hubUrl} (${effectivePid !== undefined ? `pid ${effectivePid}, ` : ''}log: ${logFile})`,
-      )
+      if (external) {
+        console.log(
+          `external hub is running on ${hubUrl} (${effectivePid !== undefined ? `pid ${effectivePid}, ` : ''}foreground \`superagent serve\` writes logs to its own terminal)`,
+        )
+      } else {
+        console.log(
+          `hub is running on ${hubUrl} (${effectivePid !== undefined ? `pid ${effectivePid}, ` : ''}log: ${logFile})`,
+        )
+      }
     } else {
       console.log(`hub is stopped (dir: ${dir})`)
     }
@@ -523,11 +715,14 @@ export async function daemon(o: Opts, rest: string[]): Promise<number> {
           hubUrl,
           dir,
         }
-        if (o.json) return print(externalRes)
-        console.log(
+        if (o.json) {
+          print(externalRes)
+          return 1
+        }
+        console.error(
           `external hub is still running on ${hubUrl}${health.pid !== undefined ? ` (pid ${health.pid})` : ''}; stop it manually from the terminal where it was started`,
         )
-        return 0
+        return 1
       }
     }
     if (o.json) return print({ ...res, external: false })

@@ -1,7 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -62,9 +69,9 @@ test(
     )
     assert.equal(init.code, 0, init.err)
 
-    // Stopped before start (--json returns 0 with running: false; plain status exits 1).
+    // Stopped before start (both --json and plain status exit 1).
     const before = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
-    assert.equal(before.code, 0, before.err)
+    assert.equal(before.code, 1, before.err)
     const beforeBody = JSON.parse(before.out)
     assert.equal(beforeBody.running, false)
     assert.equal(beforeBody.port, port)
@@ -115,7 +122,7 @@ test(
     assert.equal(againBody.alreadyRunning, true)
     assert.equal(againBody.pid, startBody.pid)
 
-    // Status reports managed running.
+    // Status reports managed running (with hub.log path in both JSON and text).
     const st = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
     assert.equal(st.code, 0, st.err)
     const stBody = JSON.parse(st.out)
@@ -123,6 +130,11 @@ test(
     assert.equal(stBody.managed, true)
     assert.equal(stBody.external, false)
     assert.equal(stBody.pid, startBody.pid)
+    assert.equal(stBody.logFile, join(dir, 'hub.log'))
+
+    const stPlain = await sa(['daemon', 'status', '--dir', dir], env)
+    assert.equal(stPlain.code, 0, stPlain.err)
+    assert.match(stPlain.out, /log: .*hub\.log/)
 
     // Restart replaces the process with a fresh healthy PID.
     const restarted = await sa(['daemon', 'restart', '--dir', dir, '--json'], env)
@@ -142,7 +154,7 @@ test(
     assert.equal(stopBody.pid, restartBody.pid)
 
     const after = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
-    assert.equal(after.code, 0, after.err)
+    assert.equal(after.code, 1, after.err)
     assert.equal(JSON.parse(after.out).running, false)
   },
 )
@@ -159,6 +171,13 @@ test('daemon detects externally running Hub without spawning or killing it', asy
   assert.equal(stBody.managed, false)
   assert.equal(stBody.external, true)
   assert.equal(stBody.pid, process.pid)
+  assert.equal(stBody.logFile, null)
+
+  const stPlain = await sa(['daemon', 'status', '--dir', dir, '--port', String(port)])
+  assert.equal(stPlain.code, 0, stPlain.err)
+  assert.match(stPlain.out, /external hub is running/i)
+  assert.match(stPlain.out, /superagent serve/i)
+  assert.doesNotMatch(stPlain.out, /log:.*hub\.log|hub\.log/)
 
   const start = await sa(['daemon', 'start', '--dir', dir, '--port', String(port), '--json'])
   assert.equal(start.code, 0, start.err)
@@ -258,20 +277,20 @@ test('daemon stop and restart accurately report external Hub without killing it'
   const dir = tempDir('sa-daemon-ext-actions-')
   writeFileSync(join(dir, 'hub.yaml'), `port: ${port}\n`)
 
-  // daemon stop --json reports external: true and stopped: false without killing the external Hub.
+  // daemon stop --json reports external: true, stopped: false, and exits 1 without killing the external Hub.
   const stopJsonRes = await sa(['daemon', 'stop', '--dir', dir, '--json'])
-  assert.equal(stopJsonRes.code, 0, stopJsonRes.err)
+  assert.equal(stopJsonRes.code, 1, stopJsonRes.err)
   const stopJson = JSON.parse(stopJsonRes.out)
   assert.equal(stopJson.external, true)
   assert.equal(stopJson.stopped, false)
   assert.equal(stopJson.wasRunning, false)
   assert.equal(stopJson.pid, process.pid)
 
-  // daemon stop plain-text prints an external-Hub notice instead of "hub is not running".
+  // daemon stop plain-text writes external-Hub guidance to stderr and exits 1.
   const stopPlain = await sa(['daemon', 'stop', '--dir', dir])
-  assert.equal(stopPlain.code, 0, stopPlain.err)
-  assert.match(stopPlain.out, /external hub is still running/i)
-  assert.doesNotMatch(stopPlain.out, /hub is not running/i)
+  assert.equal(stopPlain.code, 1)
+  assert.match(stopPlain.err, /external hub is still running/i)
+  assert.doesNotMatch(stopPlain.out + stopPlain.err, /hub is not running/i)
 
   // daemon restart --json exits non-zero and reports restarted: false, external: true.
   const restartJsonRes = await sa([
@@ -562,4 +581,126 @@ test('matchesManagedHubCommandLine matches symlinked --dir paths symmetrically',
     matchesManagedHubCommandLine(`superagent serve --dir ${linkDir}-other`, resolvedRealDir),
     false,
   )
+})
+
+test('daemon logs supports default tail, --tail, --json, missing file guidance, validation, and symlink safety', async () => {
+  const dir = tempDir('sa-daemon-logs-')
+  const logFile = join(dir, 'hub.log')
+
+  // 1. Missing hub.log exits 1 with actionable guidance in text mode and structured JSON in --json mode.
+  const missingPlain = await sa(['daemon', 'logs', '--dir', dir])
+  assert.equal(missingPlain.code, 1)
+  assert.match(missingPlain.err, /hub log not found/i)
+  assert.match(missingPlain.err, /superagent daemon start/i)
+
+  const missingJsonRes = await sa(['daemon', 'logs', '--dir', dir, '--json'])
+  assert.equal(missingJsonRes.code, 1, missingJsonRes.err)
+  const missingJson = JSON.parse(missingJsonRes.out)
+  assert.equal(missingJson.logFile, logFile)
+  assert.equal(missingJson.exists, false)
+  assert.deepEqual(missingJson.lines, [])
+  assert.equal(missingJson.content, '')
+  assert.equal(missingJson.truncated, false)
+
+  // 2. --json combined with --follow is rejected with UsageError (exit 64).
+  const jsonFollow = await sa(['daemon', 'logs', '--dir', dir, '--json', '--follow'])
+  assert.equal(jsonFollow.code, 64)
+  const jsonFollowBody = JSON.parse(jsonFollow.out)
+  assert.equal(jsonFollowBody.ok, false)
+  assert.equal(jsonFollowBody.code, 'usage_error')
+
+  // 3. Invalid --tail values are rejected with exit 64.
+  for (const bad of ['0', '-5', 'abc', '1.5']) {
+    const res = await sa(['daemon', 'logs', '--dir', dir, `--tail=${bad}`])
+    assert.equal(res.code, 64, `expected exit 64 for --tail=${bad}`)
+    assert.match(res.err, /invalid --tail/i)
+  }
+
+  // 4. Default tail is 100 lines; --tail 20 returns the last 20 lines in both text and JSON modes.
+  const allLines = Array.from({ length: 120 }, (_, i) => `log-line-${i + 1}`)
+  writeFileSync(logFile, `${allLines.join('\n')}\n`, 'utf8')
+
+  const defaultJsonRes = await sa(['daemon', 'logs', '--dir', dir, '--json'])
+  assert.equal(defaultJsonRes.code, 0, defaultJsonRes.err)
+  const defaultJson = JSON.parse(defaultJsonRes.out)
+  assert.equal(defaultJson.logFile, logFile)
+  assert.equal(defaultJson.exists, true)
+  assert.equal(defaultJson.truncated, true)
+  assert.equal(defaultJson.lines.length, 100)
+  assert.equal(defaultJson.lines[0], 'log-line-21')
+  assert.equal(defaultJson.lines[99], 'log-line-120')
+  assert.equal(defaultJson.content, `${allLines.slice(-100).join('\n')}\n`)
+
+  const tail20Plain = await sa(['daemon', 'logs', '--dir', dir, '--tail', '20'])
+  assert.equal(tail20Plain.code, 0, tail20Plain.err)
+  assert.equal(tail20Plain.out, `${allLines.slice(-20).join('\n')}\n`)
+
+  const tail200JsonRes = await sa(['daemon', 'logs', '--dir', dir, '--tail', '200', '--json'])
+  assert.equal(tail200JsonRes.code, 0, tail200JsonRes.err)
+  const tail200Json = JSON.parse(tail200JsonRes.out)
+  assert.equal(tail200Json.truncated, false)
+  assert.equal(tail200Json.lines.length, 120)
+
+  // 5. Refuses to follow a symlinked hub.log pointing to another file.
+  const symDir = tempDir('sa-daemon-logs-sym-')
+  const secretFile = join(symDir, 'secret.txt')
+  writeFileSync(secretFile, 'do-not-read\n', 'utf8')
+  symlinkSync(secretFile, join(symDir, 'hub.log'))
+  const symRes = await sa(['daemon', 'logs', '--dir', symDir])
+  assert.equal(symRes.code, 1)
+  assert.match(symRes.err, /symlinked log file/i)
+  assert.doesNotMatch(symRes.out, /do-not-read/)
+})
+
+test('daemon logs --follow streams appended lines and exits 130 on SIGINT', async (t) => {
+  const dir = tempDir('sa-daemon-logs-follow-')
+  const logFile = join(dir, 'hub.log')
+  writeFileSync(logFile, 'init-1\ninit-2\ninit-3\n', 'utf8')
+
+  const child = spawn(
+    process.execPath,
+    ['--no-warnings', CLI, 'daemon', 'logs', '--dir', dir, '--tail', '2', '--follow'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  t.after(() => {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // Ignore already exited.
+    }
+  })
+
+  let out = ''
+  let err = ''
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString('utf8')
+  })
+  child.stderr.on('data', (chunk: Buffer) => {
+    err += chunk.toString('utf8')
+  })
+
+  const waitForOutput = async (needle: string, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (out.includes(needle)) return
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.fail(`timed out waiting for "${needle}" in output:\n${out}\nstderr:\n${err}`)
+  }
+
+  // Wait for initial tail output (only last 2 lines).
+  await waitForOutput('init-3\n')
+  assert.equal(out, 'init-2\ninit-3\n')
+
+  // Append new lines and verify they stream cleanly.
+  appendFileSync(logFile, 'live-4\nlive-5\n', 'utf8')
+  await waitForOutput('live-5\n')
+  assert.equal(out, 'init-2\ninit-3\nlive-4\nlive-5\n')
+
+  // Interrupt with SIGINT and expect clean exit code 130.
+  const exitCode = await new Promise<number | null>((resolveExit) => {
+    child.once('exit', (code) => resolveExit(code))
+    child.kill('SIGINT')
+  })
+  assert.equal(exitCode, 130, `stderr: ${err}`)
 })
