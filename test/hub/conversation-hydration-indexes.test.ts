@@ -1825,3 +1825,324 @@ test('readConversationPage negative-caches missing entity IDs across multiple sc
     db.close()
   }
 })
+
+test('EXPLAIN QUERY PLAN uses decision_actor_text_ticket and input_author_text_ticket for batched fallback lookups', () => {
+  const db = openStore(':memory:')
+  try {
+    const baseAt = 1_700_000_000_000
+    db.exec('BEGIN')
+    const insDec = db.prepare(
+      `INSERT INTO decision (trigger_id, thread_id, strength, basis, decision, note, ticket_id, policy_version, candidate, at)
+       VALUES (?, 'gui:main', 'explicit', 'main_session', 'accept', NULL, ?, 'v1', ?, ?)`,
+    )
+    const insInput = db.prepare(
+      'INSERT INTO input (ticket_id, trigger_id, item, assignment_id) VALUES (?, ?, ?, NULL)',
+    )
+    for (let i = 1; i <= 50; i++) {
+      insDec.run(
+        `tr-d-${i}`,
+        `T-D-${i}`,
+        JSON.stringify({ actor: 'alice', text: `dec-${i}` }),
+        baseAt + i,
+      )
+      insInput.run(`T-I-${i}`, `tr-i-${i}`, JSON.stringify({ author: 'alice', text: `inp-${i}` }))
+    }
+    db.exec('COMMIT')
+
+    const decisionBatchPlan = explainDetails(
+      db,
+      `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
+       SELECT pairs.author, pairs.text, decision.ticket_id, decision.id
+         FROM pairs
+         JOIN decision
+           ON decision.ticket_id IS NOT NULL
+          AND json_extract(decision.candidate, '$.actor') = pairs.author
+          AND json_extract(decision.candidate, '$.text') = pairs.text`,
+      ['alice', 'dec-1', 'alice', 'dec-2'],
+    )
+    assert.equal(
+      hasUnindexedTableScan(decisionBatchPlan, 'decision'),
+      false,
+      decisionBatchPlan.join(' | '),
+    )
+    assert.ok(
+      decisionBatchPlan.some((d) =>
+        d.includes('SEARCH decision USING INDEX decision_actor_text_ticket'),
+      ),
+      `expected SEARCH decision USING INDEX decision_actor_text_ticket, got: ${decisionBatchPlan.join(' | ')}`,
+    )
+    assert.equal(
+      decisionBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
+      false,
+      decisionBatchPlan.join(' | '),
+    )
+
+    const inputBatchPlan = explainDetails(
+      db,
+      `WITH pairs(author, text) AS (VALUES (?, ?), (?, ?))
+       SELECT pairs.author, pairs.text, input.ticket_id, input.id
+         FROM pairs
+         JOIN input
+           ON json_extract(input.item, '$.author') = pairs.author
+          AND json_extract(input.item, '$.text') = pairs.text`,
+      ['alice', 'inp-1', 'alice', 'inp-2'],
+    )
+    assert.equal(hasUnindexedTableScan(inputBatchPlan, 'input'), false, inputBatchPlan.join(' | '))
+    assert.ok(
+      inputBatchPlan.some((d) => d.includes('SEARCH input USING INDEX input_author_text_ticket')),
+      `expected SEARCH input USING INDEX input_author_text_ticket, got: ${inputBatchPlan.join(' | ')}`,
+    )
+    assert.equal(
+      inputBatchPlan.some((d) => d.includes('USE TEMP B-TREE')),
+      false,
+      inputBatchPlan.join(' | '),
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('hydrateConversationRows resolves unlinked person messages with decision-over-input precedence, newest id wins, duplicate pairs, >200 chunking, and readOnly fallback', () => {
+  const dir = tempDir('sa-conv-actor-text-batch-')
+  const dbPath = join(dir, 'hub.db')
+  const db = openStore(dbPath)
+  const baseAt = 1_700_000_000_000
+  let ts = baseAt
+
+  try {
+    db.exec('BEGIN')
+    const insDec = db.prepare(
+      `INSERT INTO decision (trigger_id, thread_id, strength, basis, decision, note, ticket_id, policy_version, candidate, at)
+       VALUES (?, 'gui:main', 'explicit', 'main_session', 'accept', NULL, ?, 'v1', ?, ?)`,
+    )
+    const insInput = db.prepare(
+      'INSERT INTO input (ticket_id, trigger_id, item, assignment_id) VALUES (?, ?, ?, NULL)',
+    )
+
+    // Case 1: decision has older ticket, newer ticket, and an even newer NULL ticket_id row, plus an input row.
+    // Must resolve the newest non-null decision.ticket_id (T-DEC-NEW), beating input (T-INP-SHOULD-LOSE).
+    insDec.run(
+      'tr-1a',
+      'T-DEC-OLD',
+      JSON.stringify({ actor: 'alice', text: 'shared prompt' }),
+      baseAt + 1,
+    )
+    insDec.run(
+      'tr-1b',
+      'T-DEC-NEW',
+      JSON.stringify({ actor: 'alice', text: 'shared prompt' }),
+      baseAt + 2,
+    )
+    insDec.run('tr-1c', null, JSON.stringify({ actor: 'alice', text: 'shared prompt' }), baseAt + 3)
+    insInput.run(
+      'T-INP-SHOULD-LOSE',
+      'tr-1d',
+      JSON.stringify({ author: 'alice', text: 'shared prompt' }),
+    )
+
+    // Case 2: only input matches (multiple rows); highest input.id (T-INP-NEW) must win.
+    insInput.run('T-INP-OLD', 'tr-2a', JSON.stringify({ author: 'bob', text: 'input only' }))
+    insInput.run('T-INP-NEW', 'tr-2b', JSON.stringify({ author: 'bob', text: 'input only' }))
+
+    // Case 3: >200 unique pairs across chunks (230 total: 115 resolved by decision, 115 by input).
+    for (let i = 1; i <= 230; i++) {
+      if (i % 2 === 1) {
+        insDec.run(
+          `tr-chunk-d-${i}`,
+          `T-CHUNK-D-${i}`,
+          JSON.stringify({ actor: 'carol', text: `chunk-msg-${i}` }),
+          baseAt + 100 + i,
+        )
+      } else {
+        insInput.run(
+          `T-CHUNK-I-${i}`,
+          `tr-chunk-i-${i}`,
+          JSON.stringify({ author: 'carol', text: `chunk-msg-${i}` }),
+        )
+      }
+    }
+
+    // Append duplicate (author, text) rows + unmatched row + 230 distinct rows (>200 chunk boundary).
+    appendConversation(db, () => ++ts, {
+      speaker: 'person',
+      author: 'alice',
+      to: 'main',
+      text: 'shared prompt',
+    })
+    appendConversation(db, () => ++ts, {
+      speaker: 'person',
+      author: 'alice',
+      to: 'main',
+      text: 'shared prompt',
+    })
+    appendConversation(db, () => ++ts, {
+      speaker: 'person',
+      author: 'bob',
+      to: 'main',
+      text: 'input only',
+    })
+    appendConversation(db, () => ++ts, {
+      speaker: 'person',
+      author: 'bob',
+      to: 'main',
+      text: 'input only',
+    })
+    appendConversation(db, () => ++ts, {
+      speaker: 'person',
+      author: 'dave',
+      to: 'main',
+      text: 'no match anywhere',
+    })
+    for (let i = 1; i <= 230; i++) {
+      appendConversation(db, () => ++ts, {
+        speaker: 'person',
+        author: 'carol',
+        to: 'main',
+        text: `chunk-msg-${i}`,
+      })
+    }
+    db.exec('COMMIT')
+
+    const verifyPage = (conn: Db) => {
+      const page = readConversationPage(conn, { to: 'main', limit: 300 })
+      assert.equal(page.items.length, 235)
+      const sharedItems = page.items.filter(
+        (it) => it.author === 'alice' && it.text === 'shared prompt',
+      )
+      assert.equal(sharedItems.length, 2)
+      for (const it of sharedItems) {
+        assert.equal(it.ticketId, 'T-DEC-NEW')
+      }
+      const inputItems = page.items.filter((it) => it.author === 'bob' && it.text === 'input only')
+      assert.equal(inputItems.length, 2)
+      for (const it of inputItems) {
+        assert.equal(it.ticketId, 'T-INP-NEW')
+      }
+      const unmatched = page.items.find((it) => it.author === 'dave')
+      assert.equal(unmatched?.ticketId, undefined)
+      for (let i = 1; i <= 230; i++) {
+        const expected = i % 2 === 1 ? `T-CHUNK-D-${i}` : `T-CHUNK-I-${i}`
+        const item = page.items.find((it) => it.author === 'carol' && it.text === `chunk-msg-${i}`)
+        assert.equal(item?.ticketId, expected, `mismatch for chunk-msg-${i}`)
+      }
+    }
+
+    verifyPage(db)
+
+    // Drop the new expression indexes to simulate an older DB snapshot opened readOnly: true.
+    db.exec('DROP INDEX decision_actor_text_ticket')
+    db.exec('DROP INDEX input_author_text_ticket')
+  } finally {
+    db.close()
+  }
+
+  const ro = openStore(dbPath, { readOnly: true })
+  try {
+    const roIndexes = new Set(
+      (
+        ro.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as {
+          name: string
+        }[]
+      ).map((r) => r.name),
+    )
+    assert.equal(roIndexes.has('decision_actor_text_ticket'), false)
+    assert.equal(roIndexes.has('input_author_text_ticket'), false)
+
+    const page = readConversationPage(ro, { to: 'main', limit: 300 })
+    assert.equal(page.items.length, 235)
+    assert.equal(
+      page.items.find((it) => it.author === 'alice' && it.text === 'shared prompt')?.ticketId,
+      'T-DEC-NEW',
+    )
+    assert.equal(
+      page.items.find((it) => it.author === 'bob' && it.text === 'input only')?.ticketId,
+      'T-INP-NEW',
+    )
+    assert.equal(
+      page.items.find((it) => it.author === 'carol' && it.text === 'chunk-msg-230')?.ticketId,
+      'T-CHUNK-I-230',
+    )
+  } finally {
+    ro.close()
+  }
+
+  // Re-opening writable automatically recreates both expression indexes.
+  const upgraded = openStore(dbPath)
+  try {
+    const upgradedIndexes = new Set(
+      (
+        upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as {
+          name: string
+        }[]
+      ).map((r) => r.name),
+    )
+    assert.ok(upgradedIndexes.has('decision_actor_text_ticket'))
+    assert.ok(upgradedIndexes.has('input_author_text_ticket'))
+  } finally {
+    upgraded.close()
+  }
+})
+
+test('hydrateConversationRows executes <= 5 SQLite queries on a 200-message unlinked person page', () => {
+  const db = openStore(':memory:')
+  try {
+    const baseAt = 1_700_000_000_000
+    let ts = baseAt
+    db.exec('BEGIN')
+    const insDec = db.prepare(
+      `INSERT INTO decision (trigger_id, thread_id, strength, basis, decision, note, ticket_id, policy_version, candidate, at)
+       VALUES (?, 'gui:main', 'explicit', 'main_session', 'accept', NULL, ?, 'v1', ?, ?)`,
+    )
+    const insInput = db.prepare(
+      'INSERT INTO input (ticket_id, trigger_id, item, assignment_id) VALUES (?, ?, ?, NULL)',
+    )
+    for (let i = 1; i <= 200; i++) {
+      if (i % 3 === 0) {
+        insDec.run(
+          `tr-u-d-${i}`,
+          `T-U-D-${i}`,
+          JSON.stringify({ actor: 'alice', text: `unlinked-${i}` }),
+          baseAt + i,
+        )
+      } else if (i % 3 === 1) {
+        insInput.run(
+          `T-U-I-${i}`,
+          `tr-u-i-${i}`,
+          JSON.stringify({ author: 'alice', text: `unlinked-${i}` }),
+        )
+      }
+      appendConversation(db, () => ++ts, {
+        speaker: 'person',
+        author: 'alice',
+        to: 'main',
+        text: `unlinked-${i}`,
+      })
+    }
+    db.exec('COMMIT')
+
+    let queryCount = 0
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      queryCount++
+      return origPrepare(sql)
+    }) as typeof db.prepare
+
+    let page: ReturnType<typeof readConversationPage>
+    try {
+      page = readConversationPage(db, { to: 'main', limit: 200 })
+    } finally {
+      db.prepare = origPrepare
+    }
+
+    assert.equal(page.items.length, 200)
+    assert.ok(
+      queryCount <= 5,
+      `expected <= 5 SQLite queries for 200 unlinked person messages, got ${queryCount}`,
+    )
+    assert.equal(page.items.find((it) => it.text === 'unlinked-3')?.ticketId, 'T-U-D-3')
+    assert.equal(page.items.find((it) => it.text === 'unlinked-4')?.ticketId, 'T-U-I-4')
+    assert.equal(page.items.find((it) => it.text === 'unlinked-5')?.ticketId, undefined)
+  } finally {
+    db.close()
+  }
+})

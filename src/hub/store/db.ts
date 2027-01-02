@@ -640,6 +640,17 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   if (!inputCols.some((c) => c.name === 'role_claimed_at')) {
     db.exec('ALTER TABLE input ADD COLUMN role_claimed_at INTEGER')
   }
+  const decisionCols = db.prepare('PRAGMA table_info(decision)').all() as { name: string }[]
+  if (decisionCols.some((c) => c.name === 'candidate')) {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS decision_actor_text_ticket ON decision (json_extract(candidate, '$.actor'), json_extract(candidate, '$.text'), id DESC) WHERE ticket_id IS NOT NULL",
+    )
+  }
+  if (inputCols.some((c) => c.name === 'item')) {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS input_author_text_ticket ON input (json_extract(item, '$.author'), json_extract(item, '$.text'), id DESC)",
+    )
+  }
   const artifactCols = db.prepare('PRAGMA table_info(plan_artifact)').all() as { name: string }[]
   if (artifactCols.length > 0 && !artifactCols.some((c) => c.name === 'meta_json')) {
     db.exec('ALTER TABLE plan_artifact ADD COLUMN meta_json TEXT')

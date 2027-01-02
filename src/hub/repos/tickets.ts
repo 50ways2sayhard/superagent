@@ -11,7 +11,13 @@ import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
 import { mapSlimActivitySummary, type LatestAssignmentSummary } from './assignments.ts'
 import { getLatestStartedAssignee, isMissingTicketSummaryJournalColsError } from './journal.ts'
-import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
+import {
+  actorTextPairKey,
+  forEachActorTextPairChunk,
+  forEachPositiveIntIdChunk,
+  forEachStringIdChunk,
+  type ActorTextPair,
+} from './sql.ts'
 
 // What Placement needs to know about a Ticket (§8.5); stored on the Ticket at accept.
 export interface TicketPlacement {
@@ -1635,6 +1641,40 @@ export function listTicketIdsByInputTriggers(
       .all(...chunk) as unknown as { trigger_id: string; ticket_id: string }[]
     for (const r of rows) {
       if (!out.has(r.trigger_id)) out.set(r.trigger_id, r.ticket_id)
+    }
+  })
+  return out
+}
+
+export function listLatestTicketIdsByInputAuthorTextPairs(
+  db: Db,
+  pairs: readonly ActorTextPair[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  const bestIdByKey = new Map<string, number>()
+  forEachActorTextPairChunk(pairs, (_chunk, valuesSql, params) => {
+    const rows = db
+      .prepare(
+        `WITH pairs(author, text) AS (VALUES ${valuesSql})
+         SELECT pairs.author, pairs.text, input.ticket_id, input.id
+           FROM pairs
+           JOIN input
+             ON json_extract(input.item, '$.author') = pairs.author
+            AND json_extract(input.item, '$.text') = pairs.text`,
+      )
+      .all(...params) as unknown as {
+      author: string
+      text: string
+      ticket_id: string
+      id: number
+    }[]
+    for (const r of rows) {
+      const key = actorTextPairKey(r.author, r.text)
+      const prevId = bestIdByKey.get(key)
+      if (prevId === undefined || r.id > prevId) {
+        bestIdByKey.set(key, r.id)
+        out.set(key, r.ticket_id)
+      }
     }
   })
   return out
