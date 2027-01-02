@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/hub_models.dart';
@@ -51,8 +54,8 @@ class OwnerWatchChips extends StatelessWidget {
         for (final w in watches)
           _OwnerWatchChip(
             icon: w.mode == 'mcp_poll'
-                ? FLucideIcons.refreshCw
-                : FLucideIcons.bellRing,
+                ? LucideIcons.refreshCw
+                : LucideIcons.bellRing,
             label: '监听: ${w.label}',
             tooltip: [
               '${watchModeLabel(w.mode)} · ${watchTriggerModeLabel(w.triggerMode)}',
@@ -81,7 +84,7 @@ class OwnerWatchChips extends StatelessWidget {
               if (schedule.isNotEmpty) schedule,
             ].join('\n');
             return _OwnerWatchChip(
-              icon: FLucideIcons.clock,
+              icon: LucideIcons.clock,
               label: label,
               tooltip: tooltip,
               kind: 'wakeup',

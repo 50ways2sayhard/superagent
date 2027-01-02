@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -23,6 +26,8 @@ import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/quick_search_results.dart';
 import '../../state/shell_layout_cubit.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Non-destructive modal quick-search overlay aggregating executable commands,
 /// tickets, plans, and deliverables across the shell without resetting active
@@ -246,13 +251,22 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     }
   }
 
-  String _activeWorkLabel(String? boardViewMode) {
-    if (boardViewMode == null) return '工作';
+  String _activeWorkLabel({
+    required NavSection? section,
+    required String? boardViewMode,
+  }) {
+    if (section == NavSection.artifacts) {
+      return '产物';
+    }
+    if (section == NavSection.plans) {
+      return '计划';
+    }
+    if (boardViewMode == null) return '任务';
     return switch (boardViewMode) {
       'plans' => '计划',
-      'artifacts' => '产物库',
+      'artifacts' => '产物',
       'list' => '列表',
-      'deps' => '依赖拓扑',
+      'deps' => '计划',
       _ => '看板',
     };
   }
@@ -321,14 +335,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
   IconData _iconForCommand(QuickSearchCommand command) {
     return switch (command.id) {
-      QuickSearchCommandId.toggleRightDock => FLucideIcons.panelRight,
-      QuickSearchCommandId.newTerminalTab => FLucideIcons.terminal,
-      QuickSearchCommandId.focusComposer => FLucideIcons.squarePen,
-      QuickSearchCommandId.toggleTheme => FLucideIcons.sunMoon,
-      QuickSearchCommandId.toggleSidebar => FLucideIcons.panelLeft,
-      QuickSearchCommandId.openSettings => FLucideIcons.settings,
-      QuickSearchCommandId.createTicket => FLucideIcons.plus,
-      QuickSearchCommandId.showShortcuts => FLucideIcons.keyboard,
+      QuickSearchCommandId.toggleRightDock => LucideIcons.panelRight,
+      QuickSearchCommandId.newTerminalTab => LucideIcons.terminal,
+      QuickSearchCommandId.focusComposer => LucideIcons.squarePen,
+      QuickSearchCommandId.toggleTheme => LucideIcons.sunMoon,
+      QuickSearchCommandId.toggleSidebar => LucideIcons.panelLeft,
+      QuickSearchCommandId.openSettings => LucideIcons.settings,
+      QuickSearchCommandId.createTicket => LucideIcons.plus,
+      QuickSearchCommandId.showShortcuts => LucideIcons.keyboard,
     };
   }
 
@@ -337,11 +351,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       QuickSearchResultKind.command =>
         item.command != null
             ? _iconForCommand(item.command!)
-            : FLucideIcons.terminal,
-      QuickSearchResultKind.ticket => FLucideIcons.ticket,
-      QuickSearchResultKind.plan => FLucideIcons.listChecks,
-      QuickSearchResultKind.deliverable => FLucideIcons.fileText,
-      QuickSearchResultKind.applyToWork => FLucideIcons.search,
+            : LucideIcons.terminal,
+      QuickSearchResultKind.ticket => LucideIcons.ticket,
+      QuickSearchResultKind.plan => LucideIcons.listChecks,
+      QuickSearchResultKind.deliverable => LucideIcons.fileText,
+      QuickSearchResultKind.applyToWork => LucideIcons.search,
     };
   }
 
@@ -359,9 +373,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final boardViewMode = context.select<ShellLayoutCubit?, String?>(
-      (cubit) => cubit?.state.boardViewMode,
+    final navSlice = context.select<ShellLayoutCubit?, (NavSection?, String?)>(
+      (cubit) => (cubit?.state.section, cubit?.state.boardViewMode),
     );
+    final section = navSlice.$1;
+    final boardViewMode = navSlice.$2;
     final tickets = context.select<TicketBoardCubit?, List<TicketSummary>>(
       (cubit) => cubit?.state.tickets ?? const [],
     );
@@ -404,7 +420,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       );
     });
 
-    final activeWorkLabel = _activeWorkLabel(boardViewMode);
+    final activeWorkLabel = _activeWorkLabel(
+      section: section,
+      boardViewMode: boardViewMode,
+    );
     final items = _resolveItems(
       query: _query,
       activeWorkLabel: activeWorkLabel,
@@ -485,8 +504,13 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusLg,
                       ),
-                      border: Border.all(color: popupColors.border),
                       boxShadow: tokens.popoverShadow,
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: popupColors.border),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: SingleChildScrollView(
@@ -501,8 +525,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               children: [
                                 Icon(
                                   isCommandMode
-                                      ? FLucideIcons.chevronRight
-                                      : FLucideIcons.search,
+                                      ? LucideIcons.chevronRight
+                                      : LucideIcons.search,
                                   size: 16,
                                   color: isCommandMode
                                       ? tokens.textPrimary
@@ -512,27 +536,23 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                 Expanded(
                                   child: Semantics(
                                     label: '快速搜索工单、计划、产物',
-                                    child: FTextField(
+                                    child: SaTextField(
                                       key: const Key('shell.quickSearch.input'),
-                                      control: FTextFieldControl.managed(
-                                        controller: _controller,
-                                        onChange: (value) {
-                                          final nextQuery = value.text;
-                                          _selectedIndexNotifier.value = 0;
-                                          setState(() {
-                                            _query = nextQuery;
-                                          });
-                                          final trimmed = nextQuery.trim();
-                                          _setArchiveSearchActive(
-                                            trimmed.isNotEmpty &&
-                                                !trimmed.startsWith('>'),
-                                          );
-                                          _syncRemoteDeliverableSearch(
-                                            nextQuery,
-                                          );
-                                          _scrollSelectedIntoView();
-                                        },
-                                      ),
+                                      controller: _controller,
+                                      onChanged: (value) {
+                                        final nextQuery = value;
+                                        _selectedIndexNotifier.value = 0;
+                                        setState(() {
+                                          _query = nextQuery;
+                                        });
+                                        final trimmed = nextQuery.trim();
+                                        _setArchiveSearchActive(
+                                          trimmed.isNotEmpty &&
+                                              !trimmed.startsWith('>'),
+                                        );
+                                        _syncRemoteDeliverableSearch(nextQuery);
+                                        _scrollSelectedIntoView();
+                                      },
                                       focusNode: _inputFocusNode,
                                       autofocus: true,
                                       hint: '输入 > 执行命令，或搜索工单、计划、产物…',
@@ -544,8 +564,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   AppIconButton(
                                     key: const Key('shell.quickSearch.clear'),
                                     semanticLabel: '清空搜索',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
+                                    variant: SaButtonVariant.ghost,
+                                    size: SaButtonSize.xs,
                                     onPress: () {
                                       _controller.clear();
                                       _setArchiveSearchActive(false);
@@ -557,7 +577,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       _scrollSelectedIntoView();
                                       _inputFocusNode.requestFocus();
                                     },
-                                    child: const Icon(FLucideIcons.x, size: 14),
+                                    child: const Icon(LucideIcons.x, size: 14),
                                   ),
                                 ] else ...[
                                   const SizedBox(width: 6),
@@ -567,11 +587,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                 AppIconButton(
                                   key: const Key('shell.quickSearch.close'),
                                   semanticLabel: '关闭快速搜索',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
+                                  variant: SaButtonVariant.ghost,
+                                  size: SaButtonSize.xs,
                                   onPress: widget.onDismiss,
                                   child: const Icon(
-                                    FLucideIcons.xCircle,
+                                    LucideIcons.xCircle,
                                     size: 14,
                                   ),
                                 ),
@@ -623,7 +643,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                         child: Row(
                                           children: [
                                             Icon(
-                                              FLucideIcons.triangleAlert,
+                                              LucideIcons.triangleAlert,
                                               size: 13,
                                               color: tokens.statusWarning,
                                             ),
@@ -642,14 +662,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            FButton(
+                                            SaButton.custom(
                                               key: const Key(
                                                 'shell.quickSearch.deliverableSearchRetry',
                                               ),
-                                              variant: FButtonVariant.outline,
-                                              size: FButtonSizeVariant.xs,
+                                              variant: SaButtonVariant.outline,
+                                              size: SaButtonSize.xs,
                                               mainAxisSize: MainAxisSize.min,
-                                              onPress: () =>
+                                              onPressed: () =>
                                                   _syncRemoteDeliverableSearch(
                                                     _query,
                                                     immediate: true,
@@ -728,7 +748,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                                 width: 10,
                                                 height: 10,
                                                 child: ExcludeSemantics(
-                                                  child: FCircularProgress(),
+                                                  child: SaSpinner(
+                                                    size: SaSpinnerSize.sm,
+                                                  ),
                                                 ),
                                               ),
                                             ],
@@ -990,8 +1012,8 @@ class _QuickSearchResultRow extends StatelessWidget {
                 if (item.kind == QuickSearchResultKind.command)
                   ShortcutKeycap(label: item.badge!, active: selected)
                 else
-                  FBadge(
-                    variant: FBadgeVariant.secondary,
+                  SaBadge.custom(
+                    variant: SaBadgeVariant.neutral,
                     child: Text(item.badge!),
                   ),
               ],

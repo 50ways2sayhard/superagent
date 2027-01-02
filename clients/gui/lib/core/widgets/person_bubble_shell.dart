@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'formatting.dart';
@@ -128,7 +129,7 @@ class HoverRevealActions extends StatelessWidget {
 /// borderless ChatGPT-style pill with the meta row (time + hover actions)
 /// below the bubble and an in-bubble reaction pill slot.
 class PersonBubbleShell extends StatelessWidget {
-  static final _borderRadius = BorderRadius.circular(AppVisualTokens.radiusXl);
+  static final _borderRadius = BorderRadius.circular(SaTokens.radiusLg);
 
   /// Bubble content, laid out as a start-aligned, minimum-size column.
   final List<Widget> children;
@@ -166,7 +167,7 @@ class PersonBubbleShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final borderRadius = _borderRadius;
 
     return BubbleHoverTracker(
@@ -203,13 +204,13 @@ class PersonBubbleShell extends StatelessWidget {
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,
                     padding: EdgeInsets.fromLTRB(
-                      16,
-                      11,
-                      16,
-                      reaction != null ? 9 : 11,
+                      14,
+                      10,
+                      14,
+                      reaction != null ? 8 : 10,
                     ),
                     decoration: BoxDecoration(
-                      color: tokens.userBubble,
+                      color: sa.surfaceContainer,
                       borderRadius: borderRadius,
                     ),
                     foregroundDecoration: highlightOverlayDecoration(

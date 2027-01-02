@@ -1,4 +1,5 @@
-import 'package:forui/forui.dart';
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
@@ -6,6 +7,8 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../state/plan_card_projection.dart';
 import 'inline_plan_card_shell.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 class InlinePlanCard extends StatelessWidget {
   final PlanCardMeta card;
@@ -140,24 +143,24 @@ class InlinePlanCard extends StatelessWidget {
           mutating: data.mutating,
           label: isPendingReapproval ? '批准变更并继续' : '批准并执行',
         ),
-        FButton(
+        SaButton.custom(
           key: Key('shell.planCard.backlog.$effectiveSlug'),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.outline,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: data.mutating
+          onPressed: data.mutating
               ? null
               : () => plansBloc.add(PlanExecuted(card.planId, mode: 'backlog')),
           child: const Text('仅生成任务'),
         ),
       ],
       if (canStartBacklog)
-        FButton(
+        SaButton.custom(
           key: Key('shell.planCard.startBacklog.$effectiveSlug'),
-          variant: FButtonVariant.primary,
-          size: FButtonSizeVariant.xs,
+          variant: SaButtonVariant.primary,
+          size: SaButtonSize.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: data.mutating
+          onPressed: data.mutating
               ? null
               : () => plansBloc.add(PlanBacklogStarted(card.planId)),
           child: Text('启动待执行任务 ($backlogTaskCount)'),

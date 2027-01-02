@@ -1,4 +1,7 @@
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
@@ -7,8 +10,10 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import 'mcp_form_helpers.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 /// Removes the row at [index] via [removeMcpKvRow] and schedules post-frame
-/// disposal of its controllers so active [FTextField] widgets never read a
+/// disposal of its controllers so active [SaTextField] widgets never read a
 /// disposed controller during rebuild.
 void removeMcpKvRowDeferred(
   List<McpKvRow> rows,
@@ -70,13 +75,13 @@ class McpKvEditorSection extends StatelessWidget {
                 ),
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: Key('$keyPrefix.addKv'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: onAdd,
-              prefix: const Icon(FLucideIcons.plus, size: 11),
+              onPressed: onAdd,
+              leading: const Icon(LucideIcons.plus, size: 11),
               child: const Text('添加'),
             ),
           ],
@@ -100,11 +105,9 @@ class McpKvEditorSection extends StatelessWidget {
                     flex: 4,
                     child: Semantics(
                       label: isStdio ? '环境变量名 ${i + 1}' : '请求头名 ${i + 1}',
-                      child: FTextField(
+                      child: SaTextField(
                         key: Key('$keyPrefix.kvKey.$i'),
-                        control: FTextFieldControl.managed(
-                          controller: rows[i].keyCtrl,
-                        ),
+                        controller: rows[i].keyCtrl,
                         hint: isStdio ? 'GITLAB_HOST' : 'Authorization',
                       ),
                     ),
@@ -114,11 +117,9 @@ class McpKvEditorSection extends StatelessWidget {
                     flex: 5,
                     child: Semantics(
                       label: isStdio ? '环境变量值 ${i + 1}' : '请求头值 ${i + 1}',
-                      child: FTextField(
+                      child: SaTextField(
                         key: Key('$keyPrefix.kvVal.$i'),
-                        control: FTextFieldControl.managed(
-                          controller: rows[i].valueCtrl,
-                        ),
+                        controller: rows[i].valueCtrl,
                         hint: rows[i].originalSavedKey != null
                             ? '已保存 (${rows[i].hint ?? '••••'})，留空不变'
                             : '值',
@@ -129,11 +130,11 @@ class McpKvEditorSection extends StatelessWidget {
                   AppIconButton(
                     key: Key('$keyPrefix.kvRemove.$i'),
                     semanticLabel: '删除键值行',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => onRemove(i),
                     child: Icon(
-                      FLucideIcons.trash2,
+                      LucideIcons.trash2,
                       size: 13,
                       color: tokens.textTertiary,
                     ),
@@ -180,34 +181,28 @@ class McpAdvancedSettingsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final timeoutField = FTextField(
+    final timeoutField = SaTextField(
       key: includeFieldKeys ? Key('$keyPrefix.timeout') : null,
-      control: FTextFieldControl.managed(
-        controller: timeoutCtrl,
-        onChange: (_) => onFieldChanged(),
-      ),
-      label: const Text('超时时间（毫秒）'),
+      controller: timeoutCtrl,
+      onChanged: (_) => onFieldChanged(),
+      labelWidget: const Text('超时时间（毫秒）'),
       hint: '30000',
     );
     final fields = <Widget>[
-      FTextField(
+      SaTextField(
         key: includeFieldKeys ? Key('$keyPrefix.allowedTools') : null,
-        control: FTextFieldControl.managed(
-          controller: allowedToolsCtrl,
-          onChange: (_) => onFieldChanged(),
-        ),
-        label: const Text('允许工具白名单'),
+        controller: allowedToolsCtrl,
+        onChanged: (_) => onFieldChanged(),
+        labelWidget: const Text('允许工具白名单'),
         hint: '留空允许全部；逗号分隔，支持 * 通配如 glab_mr_*',
         maxLines: 2,
       ),
       SizedBox(height: fieldSpacing),
-      FTextField(
+      SaTextField(
         key: includeFieldKeys ? Key('$keyPrefix.blockedTools') : null,
-        control: FTextFieldControl.managed(
-          controller: blockedToolsCtrl,
-          onChange: (_) => onFieldChanged(),
-        ),
-        label: const Text('禁用工具黑名单'),
+        controller: blockedToolsCtrl,
+        onChanged: (_) => onFieldChanged(),
+        labelWidget: const Text('禁用工具黑名单'),
         hint: '例如：delete_*',
         maxLines: 1,
       ),

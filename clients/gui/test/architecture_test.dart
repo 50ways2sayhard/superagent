@@ -518,11 +518,13 @@ void main() {
     );
   });
 
-  test('every FTextField, FSelect, FSwitch, and FCheckbox in lib/ has a programmatic label', () {
+  test('every FTextField, SaTextField, FSelect, SaSelect, FSwitch, SaSwitch, FCheckbox, and SaCheckbox in lib/ has a programmatic label', () {
     final controlRe = RegExp(
-      r'\b(FTextField(?:\.(?:multiline|email|password))?|FSelect(?:<[^>()]+>)?(?:\.(?:rich|search|searchBuilder))?|FSwitch|FCheckbox)\s*\(',
+      r'\b(FTextField(?:\.(?:multiline|email|password))?|SaTextField|FSelect(?:<[^>()]+>)?(?:\.(?:rich|search|searchBuilder))?|SaSelect(?:<[^>()]+>)?|FSwitch|SaSwitch|FCheckbox|SaCheckbox)\s*\(',
     );
-    final labelPropRe = RegExp(r'\b(?:label|semanticsLabel)\s*:');
+    final labelPropRe = RegExp(
+      r'\b(?:label|labelWidget|semanticsLabel|semanticLabel)\s*:',
+    );
     final semanticsRe = RegExp(r'\bSemantics\s*\(');
     final violations = <String>[];
 
@@ -735,8 +737,8 @@ void main() {
     );
   });
 
-  test('FDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
-    final fDialogRe = RegExp(r'\bFDialog\s*\(');
+  test('FDialog( and SaDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
+    final fDialogRe = RegExp(r'\b(?:FDialog|SaDialog(?:\.custom)?)\s*\(');
     final rawConstraintsRe = RegExp(
       r'\bconstraints\s*:\s*(?:const\s+)?BoxConstraints\s*\(',
     );
@@ -884,14 +886,14 @@ void main() {
     // Verify the guardrail catches unlabeled icon-only regressions.
     expect(
       findViolations(
-        'FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus))',
+        'FocusableInteractiveControl(onTap: () {}, child: const Icon(LucideIcons.plus))',
         'features/example/unlabeled.dart',
       ),
       ['features/example/unlabeled.dart:1'],
     );
     expect(
       findViolations(
-        'Semantics(label: "Zoom in", child: FocusableInteractiveControl(onTap: () {}, child: const Icon(FLucideIcons.plus)))',
+        'Semantics(label: "Zoom in", child: FocusableInteractiveControl(onTap: () {}, child: const Icon(LucideIcons.plus)))',
         'features/example/labeled.dart',
       ),
       isEmpty,

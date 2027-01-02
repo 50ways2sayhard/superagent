@@ -3,7 +3,16 @@
 // materialized status transitions, Markdown export, project rename cascade, and Client API.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -4013,4 +4022,177 @@ test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanD
   const openDiffLink = noticeMsg.uiLinks!.find((l) => l.kind === 'open_diff')!
   assert.equal(openDiffLink.payload.planId, planId)
   assert.equal((openDiffLink.payload.targets as unknown[]).length, 2)
+})
+
+test('plan export rejects symlinks at .superagent, .superagent/plans, and <slug>.md while allowing symlinked projectRoot', async () => {
+  const baseTmp = mkdtempSync(join(tmpdir(), 'sa-plan-export-symlink-'))
+  const outsideDir = join(baseTmp, 'outside')
+  mkdirSync(outsideDir)
+
+  // Project 1: .superagent/plans is a symlink pointing outside projectRoot
+  const projPlansLink = join(baseTmp, 'proj-plans-link')
+  mkdirSync(join(projPlansLink, '.superagent'), { recursive: true })
+  symlinkSync(outsideDir, join(projPlansLink, '.superagent', 'plans'))
+
+  // Project 2: .superagent itself is a symlink pointing outside projectRoot
+  const projRootLink = join(baseTmp, 'proj-superagent-link')
+  mkdirSync(projRootLink)
+  symlinkSync(outsideDir, join(projRootLink, '.superagent'))
+
+  // Project 3: .superagent/plans/<slug>.md is a symlink pointing outside projectRoot
+  const projFileLink = join(baseTmp, 'proj-file-link')
+  mkdirSync(join(projFileLink, '.superagent', 'plans'), { recursive: true })
+  const outsideExisting = join(outsideDir, 'existing-target.md')
+  writeFileSync(outsideExisting, 'ORIGINAL_OUTSIDE_CONTENT', 'utf8')
+  symlinkSync(outsideExisting, join(projFileLink, '.superagent', 'plans', 'file-link-existing.md'))
+  symlinkSync(
+    join(outsideDir, 'dangling-target.md'),
+    join(projFileLink, '.superagent', 'plans', 'file-link-dangling.md'),
+  )
+
+  // Project 4: projectRoot itself is reached through a symlink (e.g. /var -> /private/var)
+  const realProjDir = join(baseTmp, 'real-proj')
+  mkdirSync(realProjDir)
+  const symlinkedProjRoot = join(baseTmp, 'symlinked-proj-root')
+  symlinkSync(realProjDir, symlinkedProjRoot)
+
+  const dbPath = tempDbPath()
+  let t = 5_000_000
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'done' }])
+  const runner = new Runner({ agent, workRoot: join(baseTmp, 'work') })
+  const hub = openHub({
+    dbPath,
+    allowlist: ['alice'],
+    projects: [
+      { name: 'demo', kind: 'local', path: projPlansLink },
+      { name: 'demo-root-link', kind: 'local', path: projRootLink },
+      { name: 'demo-file-link', kind: 'local', path: projFileLink },
+      { name: 'demo-symlinked-root', kind: 'local', path: symlinkedProjRoot },
+    ],
+    sources: [],
+    mainSession: new ScriptedMainSession(),
+    executor: runner,
+    roles: ROLES,
+    now: () => (t += 1000),
+  })
+  const aliceToken = hub.users.add('alice', { admin: false })
+  const { srv, api } = await startApiServer(hub)
+
+  try {
+    // 1. Symlinked .superagent/plans -> outsideDir (matches local PoC)
+    const created1 = await api('plans/create', aliceToken, {
+      title: 'Canary Export Plan',
+      slug: 'canary-plan',
+      project: 'demo',
+      bodyMarkdown: '# Canary\n\nCANARY_PLAN_EXPORT_MARKER',
+      syncToProjectFile: false,
+    })
+    assert.equal(created1.status, 200)
+    const exp1 = await api('plans/export', aliceToken, {
+      planId: created1.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(exp1.status === 400 || exp1.status === 403, `expected 400 or 403, got ${exp1.status}`)
+    assert.equal(existsSync(join(outsideDir, 'canary-plan.md')), false)
+
+    // Auto-sync via createPlan and updatePlan must not crash or write outside projectRoot
+    const syncedCreate = await api('plans/create', aliceToken, {
+      title: 'Canary Synced Plan',
+      slug: 'canary-synced',
+      project: 'demo',
+      bodyMarkdown: '# Synced Canary\n\nCANARY_SYNC_MARKER',
+      syncToProjectFile: true,
+    })
+    assert.equal(syncedCreate.status, 200)
+    assert.equal(existsSync(join(outsideDir, 'canary-synced.md')), false)
+    const syncedUpdate = await api('plans/update', aliceToken, {
+      planId: syncedCreate.data.plan.id,
+      bodyMarkdown: '# Synced Canary v2\n\nCANARY_SYNC_MARKER_V2',
+    })
+    assert.equal(syncedUpdate.status, 200)
+    assert.equal(existsSync(join(outsideDir, 'canary-synced.md')), false)
+
+    // 2. Symlinked .superagent -> outsideDir
+    const created2 = await api('plans/create', aliceToken, {
+      title: 'Root Link Plan',
+      slug: 'root-link-plan',
+      project: 'demo-root-link',
+      bodyMarkdown: '# Root Link',
+      syncToProjectFile: false,
+    })
+    assert.equal(created2.status, 200)
+    const exp2 = await api('plans/export', aliceToken, {
+      planId: created2.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(exp2.status === 400 || exp2.status === 403, `expected 400 or 403, got ${exp2.status}`)
+    assert.equal(existsSync(join(outsideDir, 'plans')), false)
+    assert.equal(existsSync(join(outsideDir, 'plans', 'root-link-plan.md')), false)
+
+    // 3a. Symlinked <slug>.md -> existing outside file
+    const created3a = await api('plans/create', aliceToken, {
+      title: 'File Link Existing',
+      slug: 'file-link-existing',
+      project: 'demo-file-link',
+      bodyMarkdown: '# Should Not Overwrite',
+      syncToProjectFile: false,
+    })
+    assert.equal(created3a.status, 200)
+    const exp3a = await api('plans/export', aliceToken, {
+      planId: created3a.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(
+      exp3a.status === 400 || exp3a.status === 403,
+      `expected 400 or 403, got ${exp3a.status}`,
+    )
+    assert.equal(readFileSync(outsideExisting, 'utf8'), 'ORIGINAL_OUTSIDE_CONTENT')
+
+    // 3b. Symlinked <slug>.md -> dangling outside file
+    const created3b = await api('plans/create', aliceToken, {
+      title: 'File Link Dangling',
+      slug: 'file-link-dangling',
+      project: 'demo-file-link',
+      bodyMarkdown: '# Should Not Create Outside',
+      syncToProjectFile: false,
+    })
+    assert.equal(created3b.status, 200)
+    const exp3b = await api('plans/export', aliceToken, {
+      planId: created3b.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(
+      exp3b.status === 400 || exp3b.status === 403,
+      `expected 400 or 403, got ${exp3b.status}`,
+    )
+    assert.equal(existsSync(join(outsideDir, 'dangling-target.md')), false)
+
+    // 4. Symlinked projectRoot with real .superagent/plans succeeds cleanly
+    const created4 = await api('plans/create', aliceToken, {
+      title: 'Symlinked Project Root Plan',
+      slug: 'symlinked-root-ok',
+      project: 'demo-symlinked-root',
+      bodyMarkdown: '# Normal Export Under Symlinked Root',
+      syncToProjectFile: false,
+    })
+    assert.equal(created4.status, 200)
+    const exp4 = await api('plans/export', aliceToken, {
+      planId: created4.data.plan.id,
+      writeToProject: true,
+    })
+    assert.equal(exp4.status, 200)
+    const expectedCanonicalDest = join(
+      realpathSync(realProjDir),
+      '.superagent',
+      'plans',
+      'symlinked-root-ok.md',
+    )
+    assert.equal(exp4.data.export.writtenPath, expectedCanonicalDest)
+    assert.equal(existsSync(expectedCanonicalDest), true)
+    assert.match(readFileSync(expectedCanonicalDest, 'utf8'), /Normal Export Under Symlinked Root/)
+  } finally {
+    srv.close()
+    await hub.close()
+    rmSync(baseTmp, { recursive: true, force: true })
+  }
 })

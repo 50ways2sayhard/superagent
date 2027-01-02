@@ -1,5 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -24,6 +27,8 @@ import '../../state/ticket_detail_bloc.dart';
 import '../detail/right_panel_task_detail.dart';
 import '../detail/ticket_execution_view.dart';
 import 'artifact_detail_dialog.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Unified 3-tab ticket detail inspector (`对话` / `执行过程` / `产物`) hosted
 /// inside the single [RightDockPane]; context snapshots live in the Dock's
@@ -134,7 +139,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    FLucideIcons.circleAlert,
+                    LucideIcons.circleAlert,
                     size: 20,
                     color: theme.colors.mutedForeground,
                   ),
@@ -155,12 +160,12 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 12),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.ticketUnavailable.backToOverview'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => _close(context),
+                    onPressed: () => _close(context),
                     child: const Text('关闭详情'),
                   ),
                 ],
@@ -201,10 +206,10 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                     AppIconButton(
                       key: const Key('shell.ticketInspector.closeButton'),
                       semanticLabel: '关闭工单详情',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.ghost,
+                      size: SaButtonSize.xs,
                       onPress: () => _close(context),
-                      child: const Icon(FLucideIcons.x, size: 15),
+                      child: const Icon(LucideIcons.x, size: 15),
                     ),
                 ],
               ),
@@ -336,7 +341,7 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      FLucideIcons.folder,
+                                      LucideIcons.folder,
                                       size: 11,
                                       color: tokens.textTertiary,
                                     ),
@@ -472,10 +477,10 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                       AppIconButton(
                         key: const Key('shell.ticketInspector.closeButton'),
                         semanticLabel: '关闭工单详情',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         onPress: () => _close(context),
-                        child: const Icon(FLucideIcons.x, size: 15),
+                        child: const Icon(LucideIcons.x, size: 15),
                       ),
                   ],
                 ),

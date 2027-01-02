@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -29,6 +31,8 @@ import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
 import 'workspace_todo_checklist.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Right-panel Task Detail view: conclusive conversation, status actions,
 /// live worker preview linking to the `执行过程` tab, and task composer.
@@ -484,7 +488,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              FLucideIcons.gitBranch,
+                              LucideIcons.gitBranch,
                               size: 11,
                               color: context.visualTokens.textSecondary,
                             ),
@@ -519,23 +523,23 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     alignment: WrapAlignment.end,
                     children: [
                       if (t.isBacklog)
-                        FButton(
+                        SaButton.custom(
                           key: Key('shell.rightPanel.start.${t.id}'),
-                          variant: FButtonVariant.primary,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.primary,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.play, size: 11),
-                          onPress: _startBacklog,
+                          leading: const Icon(LucideIcons.play, size: 11),
+                          onPressed: _startBacklog,
                           child: const Text('立即开始'),
                         ),
                       if (t.phase.isWorking)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.rightPanel.stopTicket'),
-                          variant: FButtonVariant.destructive,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.destructive,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.square, size: 11),
-                          onPress: detail.stopping
+                          leading: const Icon(LucideIcons.square, size: 11),
+                          onPressed: detail.stopping
                               ? null
                               : () => context.read<TicketDetailBloc>().add(
                                   TicketStopRequested(ticketId: t.id),
@@ -543,13 +547,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           child: Text(detail.stopping ? '停止中…' : '停止'),
                         ),
                       if (t.canRetry)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.rightPanel.retryTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.rotateCw, size: 11),
-                          onPress: detail.retrying
+                          leading: const Icon(LucideIcons.rotateCw, size: 11),
+                          onPressed: detail.retrying
                               ? null
                               : () => context.read<TicketDetailBloc>().add(
                                   TicketRetryRequested(ticketId: t.id),
@@ -557,38 +561,38 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           child: Text(detail.retrying ? '重试中…' : '重试'),
                         ),
                       if (detail.todos.isEmpty && !t.phase.isArchived)
-                        FButton(
+                        SaButton.custom(
                           key: Key('shell.rightPanel.toggleTodos.${t.id}'),
                           variant: _showEmptyTodoChecklist
-                              ? FButtonVariant.secondary
-                              : FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                              ? SaButtonVariant.secondary
+                              : SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.listTodo, size: 11),
-                          onPress: () => setState(
+                          leading: const Icon(LucideIcons.listTodo, size: 11),
+                          onPressed: () => setState(
                             () => _showEmptyTodoChecklist =
                                 !_showEmptyTodoChecklist,
                           ),
                           child: const Text('待办'),
                         ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.rightPanel.branchTicket'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: const Icon(FLucideIcons.gitBranch, size: 11),
-                        onPress: t.phase.isWorking || detail.branching
+                        leading: const Icon(LucideIcons.gitBranch, size: 11),
+                        onPressed: t.phase.isWorking || detail.branching
                             ? null
                             : _branchTicket,
                         child: Text(detail.branching ? '分支中…' : '分支'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.rightPanel.rewindTicket'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.ghost,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        prefix: const Icon(FLucideIcons.history, size: 11),
-                        onPress: detail.rewinding
+                        leading: const Icon(LucideIcons.history, size: 11),
+                        onPressed: detail.rewinding
                             ? null
                             : () => showCheckpointRewindDialog(
                                 context,
@@ -597,13 +601,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                         child: Text(detail.rewinding ? '回退中…' : '回退'),
                       ),
                       if (!t.phase.isInactive)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.rightPanel.closeTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.check, size: 11),
-                          onPress: () => closeTicketWithGuard(
+                          leading: const Icon(LucideIcons.check, size: 11),
+                          onPressed: () => closeTicketWithGuard(
                             context,
                             ticket: t,
                             ticketId: t.id,
@@ -611,13 +615,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           child: const Text('结束'),
                         ),
                       if (t.phase.canArchive && !t.phase.needsPerson)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.rightPanel.archiveTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.ghost,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.archive, size: 11),
-                          onPress: () => archiveTicketWithUndo(
+                          leading: const Icon(LucideIcons.archive, size: 11),
+                          onPressed: () => archiveTicketWithUndo(
                             context,
                             ticket: t,
                             ticketId: t.id,
@@ -625,16 +629,16 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           child: const Text('归档'),
                         ),
                       if (t.phase.isArchived)
-                        FButton(
+                        SaButton.custom(
                           key: const Key('shell.rightPanel.unarchiveTicket'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
+                          variant: SaButtonVariant.outline,
+                          size: SaButtonSize.xs,
                           mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(
-                            FLucideIcons.archiveRestore,
+                          leading: const Icon(
+                            LucideIcons.archiveRestore,
                             size: 11,
                           ),
-                          onPress: () => context.read<TicketDetailBloc>().add(
+                          onPressed: () => context.read<TicketDetailBloc>().add(
                             TicketUnarchiveRequested(ticketId: t.id),
                           ),
                           child: const Text('取消归档'),
@@ -875,7 +879,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   Widget _buildStatusActionCard(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     TicketSummary selected,
   ) {
     final detailText = selected.statusDetail?.trim();
@@ -897,7 +901,8 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 4),
-      child: FCard(
+      child: SaCard(
+        padding: EdgeInsets.zero,
         key: const Key('shell.ticket.statusActionCard'),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -907,7 +912,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.triangleAlert,
+                    LucideIcons.triangleAlert,
                     size: 15,
                     color: selected.isStopped
                         ? theme.colors.mutedForeground
@@ -950,21 +955,19 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                       selected.isRetrying ||
                       selected.phase == TicketPhase.personFailed ||
                       selected.isStopped) ...[
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.ticket.retryButton'),
-                      variant: FButtonVariant.primary,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.primary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: retrying
+                      leading: retrying
                           ? const SizedBox(
                               width: 12,
                               height: 12,
-                              child: FCircularProgress(
-                                size: FCircularProgressSizeVariant.xs,
-                              ),
+                              child: SaSpinner(size: SaSpinnerSize.sm),
                             )
-                          : const Icon(FLucideIcons.rotateCw, size: 12),
-                      onPress: retrying
+                          : const Icon(LucideIcons.rotateCw, size: 12),
+                      onPressed: retrying
                           ? null
                           : () => context.read<TicketDetailBloc>().add(
                               TicketRetryRequested(ticketId: selected.id),
@@ -979,13 +982,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     ),
                   ],
                   if (isUnplaced)
-                    FButton(
+                    SaButton.custom(
                       key: const Key('shell.ticket.openExecutorsButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.cpu, size: 12),
-                      onPress: () => context
+                      leading: const Icon(LucideIcons.cpu, size: 12),
+                      onPressed: () => context
                           .read<ShellLayoutCubit>()
                           .openSettings(NavSection.executors),
                       child: const Text('查看执行器设置'),
@@ -1001,19 +1004,19 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   Widget _buildRetryOptionsControl(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     TicketSummary selected, {
     required bool retrying,
   }) {
     final profiles = widget.gov.profiles;
     if (profiles.isEmpty) {
-      return FButton(
+      return SaButton.custom(
         key: const Key('shell.ticket.retryOptionsButton'),
-        variant: FButtonVariant.outline,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.outline,
+        size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        prefix: const Icon(FLucideIcons.refreshCw, size: 12),
-        onPress: retrying
+        leading: const Icon(LucideIcons.refreshCw, size: 12),
+        onPressed: retrying
             ? null
             : () => context.read<TicketDetailBloc>().add(
                 TicketRetryRequested(ticketId: selected.id, fresh: true),
@@ -1022,84 +1025,51 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       );
     }
     final currentProfile = selected.worker?.profile;
-    return FPopoverMenu(
-      menuAnchor: AlignmentDirectional.topStart,
-      childAnchor: AlignmentDirectional.bottomStart,
-      spacing: const FPortalSpacing(6),
-      maxHeight: 320,
-      divider: FItemDivider.full,
-      menuBuilder: (menuContext, controller, _) => [
-        FItemGroup(
-          divider: FItemDivider.none,
-          children: [
-            FItem(
-              key: const Key('shell.ticket.retryFreshItem'),
-              prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-              title: const Text('全新会话重试'),
-              subtitle: const Text('清除旧会话上下文，重新开始'),
-              onPress: retrying
-                  ? null
-                  : () {
-                      controller.hide();
-                      context.read<TicketDetailBloc>().add(
-                        TicketRetryRequested(
-                          ticketId: selected.id,
-                          fresh: true,
-                        ),
-                      );
-                    },
+    return SaMenu(
+      alignEnd: false,
+      popupGap: 6,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        SaMenuItem(
+          key: const Key('shell.ticket.retryFreshItem'),
+          enabled: !retrying,
+          icon: const Icon(LucideIcons.refreshCw, size: 14),
+          label: '全新会话重试',
+          subtitle: '清除旧会话上下文，重新开始',
+          onSelected: () => context.read<TicketDetailBloc>().add(
+            TicketRetryRequested(ticketId: selected.id, fresh: true),
+          ),
+        ),
+        const SaMenuDivider(),
+        for (final p in profiles)
+          SaMenuItem(
+            key: Key('shell.ticket.retryProfile.${p.id}'),
+            enabled: !retrying,
+            icon: Icon(
+              p.id == currentProfile ? LucideIcons.check : LucideIcons.cpu,
+              size: 14,
             ),
-          ],
-        ),
-        FItemGroup(
-          divider: FItemDivider.none,
-          children: [
-            for (final p in profiles)
-              FItem(
-                key: Key('shell.ticket.retryProfile.${p.id}'),
-                prefix: Icon(
-                  p.id == currentProfile
-                      ? FLucideIcons.check
-                      : FLucideIcons.cpu,
-                  size: 14,
-                ),
-                title: Text(
-                  p.id == currentProfile ? '${p.id}（当前执行器）' : '切换至 ${p.id}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  [
-                    p.agent,
-                    if (p.model != null && p.model!.isNotEmpty) p.model!,
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onPress: retrying
-                    ? null
-                    : () {
-                        controller.hide();
-                        context.read<TicketDetailBloc>().add(
-                          TicketRetryRequested(
-                            ticketId: selected.id,
-                            fresh: true,
-                            profile: p.id,
-                          ),
-                        );
-                      },
+            label: p.id == currentProfile ? '${p.id}（当前执行器）' : '切换至 ${p.id}',
+            subtitle: [
+              p.agent,
+              if (p.model != null && p.model!.isNotEmpty) p.model!,
+            ].join(' · '),
+            onSelected: () => context.read<TicketDetailBloc>().add(
+              TicketRetryRequested(
+                ticketId: selected.id,
+                fresh: true,
+                profile: p.id,
               ),
-          ],
-        ),
+            ),
+          ),
       ],
-      builder: (menuContext, controller, _) => FButton(
+      triggerBuilder: (menuContext, _, toggle) => SaButton.custom(
         key: const Key('shell.ticket.retryOptionsButton'),
-        variant: FButtonVariant.outline,
-        size: FButtonSizeVariant.xs,
+        variant: SaButtonVariant.outline,
+        size: SaButtonSize.xs,
         mainAxisSize: MainAxisSize.min,
-        prefix: const Icon(FLucideIcons.sparkles, size: 12),
-        suffix: const Icon(FLucideIcons.chevronDown, size: 11),
-        onPress: retrying ? null : controller.toggle,
+        leading: const Icon(LucideIcons.sparkles, size: 12),
+        trailing: const Icon(LucideIcons.chevronDown, size: 11),
+        onPressed: retrying ? null : toggle,
         child: const Text('全新重试 / 切换执行器'),
       ),
     );
@@ -1229,9 +1199,9 @@ Widget _previewStepRow(
 
   final target = (meta?.target ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
   final icon = act.isThinking
-      ? FLucideIcons.sparkles
+      ? LucideIcons.sparkles
       : act.isTodo
-      ? FLucideIcons.listChecks
+      ? LucideIcons.listChecks
       : activityToolVisual(act.toolName).icon;
   final row = Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1304,7 +1274,7 @@ Widget _previewStepRow(
       ],
       if (isError) ...[
         const SizedBox(width: 4),
-        Icon(FLucideIcons.circleAlert, size: 12, color: errorColor),
+        Icon(LucideIcons.circleAlert, size: 12, color: errorColor),
       ],
     ],
   );

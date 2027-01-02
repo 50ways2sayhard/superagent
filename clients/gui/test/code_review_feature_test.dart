@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
@@ -41,7 +41,7 @@ Widget _wrapThemed(Widget child, {bool dark = false}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       extensions: [tokens],
     ),
-    home: FTheme(
+    home: AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: Scaffold(
         body: SingleChildScrollView(
@@ -275,11 +275,37 @@ void main() {
     });
 
     test('gracefully returns null for freeform markdown or malformed JSON', () {
+      expect(parseCodeReviewCard(''), isNull);
       expect(parseCodeReviewCard('普通 Markdown 回复，没有结构化块。'), isNull);
+      expect(parseCodeReviewCard('inline `code` and ``double`` ticks'), isNull);
       expect(
         parseCodeReviewCard('```superagent-code-review\n{not valid json}\n```'),
         isNull,
       );
+    });
+
+    test('parses uppercase code-review fence tags identically', () {
+      const uppercaseFence = '''
+```CODE-REVIEW
+{
+  "summary": "Uppercase tag",
+  "findings": [
+    {
+      "id": "u1",
+      "file": "lib/app.dart",
+      "line": 9,
+      "severity": "important",
+      "title": "Check null"
+    }
+  ]
+}
+```
+''';
+      final parsed = parseCodeReviewCard(uppercaseFence);
+      expect(parsed, isNotNull);
+      expect(parsed!.summary, 'Uppercase tag');
+      expect(parsed.findings, hasLength(1));
+      expect(parsed.findings.single.filePath, 'lib/app.dart');
     });
 
     test('returns null when non-empty findings array drops all entries instead of showing no-issues banner', () {
@@ -522,6 +548,242 @@ Trailing note.
       expect(CardRendererRegistry.hasPrimaryStructuredCard(personMsg), isFalse);
       expect(CardRendererRegistry.hasPrimaryStructuredCard(plainMsg), isFalse);
     });
+
+    testWidgets(
+      'CardRendererRegistry caches multiple assistant bubbles across repeated builds and skips plain text',
+      (tester) async {
+        CardRendererRegistry.resetReviewCacheForTest();
+        addTearDown(CardRendererRegistry.resetReviewCacheForTest);
+
+        const secondReviewResponse = '''
+```code-review
+{
+  "summary": "发现 1 个问题。",
+  "findings": [
+    {
+      "id": "s1",
+      "file": "lib/router.dart",
+      "line": 14,
+      "severity": "nit",
+      "title": "补充注释"
+    }
+  ]
+}
+```
+''';
+        const dartSnippet = '''
+```dart
+void main() {
+  final count = 1;
+}
+```
+''';
+        const malformedReview = '''
+```superagent-code-review
+{not valid json
+```
+''';
+
+        final messages = <ConversationItemView>[
+          ConversationItemView(
+            id: 101,
+            speaker: 'agent',
+            author: 'Reviewer',
+            text: _sampleReviewResponse,
+            at: 1000,
+          ),
+          ConversationItemView(
+            id: 102,
+            speaker: 'agent',
+            author: 'Reviewer',
+            text: secondReviewResponse,
+            at: 1001,
+          ),
+          ConversationItemView(
+            id: 103,
+            speaker: 'agent',
+            author: 'Reviewer',
+            text: dartSnippet,
+            at: 1002,
+          ),
+          ConversationItemView(
+            id: 104,
+            speaker: 'agent',
+            author: 'Reviewer',
+            text: malformedReview,
+            at: 1003,
+          ),
+          ConversationItemView(
+            id: 105,
+            speaker: 'agent',
+            author: 'Reviewer',
+            text: 'Plain assistant response with no code fences.',
+            at: 1004,
+          ),
+        ];
+
+        late BuildContext capturedContext;
+        await tester.pumpWidget(
+          _wrapThemed(
+            Builder(
+              builder: (context) {
+                capturedContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+
+        // Simulate 25 rebuild frames alternating all 5 assistant bubbles,
+        // invoking both hasPrimaryStructuredCard and buildPrimaryBody just
+        // like ConversationBubble.build does.
+        for (var frame = 0; frame < 25; frame++) {
+          for (final item in messages) {
+            final hasCard = CardRendererRegistry.hasPrimaryStructuredCard(item);
+            final body = CardRendererRegistry.buildPrimaryBody(
+              capturedContext,
+              ConversationCardContext(
+                item: item,
+                wrapQuoteSource: (child) => child,
+              ),
+            );
+            final expectReviewCard = item.id == 101 || item.id == 102;
+            expect(hasCard, expectReviewCard);
+            expect(
+              body,
+              expectReviewCard ? isA<InlineCodeReviewCard>() : isNull,
+            );
+          }
+          if (frame == 0) {
+            // Only the 4 fenced messages should have been parsed; plain text
+            // bypasses both the parser and the cache.
+            expect(CardRendererRegistry.reviewParseCount, 4);
+            expect(CardRendererRegistry.reviewCacheLength, 4);
+          }
+        }
+
+        // Parse count stays constant across all 25 frames (4 parses instead of
+        // 250 with a single-slot cache).
+        expect(CardRendererRegistry.reviewParseCount, 4);
+        expect(CardRendererRegistry.reviewCacheLength, 4);
+      },
+    );
+
+    test('CardRendererRegistry bounds cache size with LRU eviction and promotes hits', () {
+      CardRendererRegistry.resetReviewCacheForTest();
+      addTearDown(CardRendererRegistry.resetReviewCacheForTest);
+
+      final capacity = CardRendererRegistry.reviewCacheCapacity;
+      ConversationItemView fencedItem(int index) => ConversationItemView(
+        id: index,
+        speaker: 'agent',
+        author: 'Reviewer',
+        text: '```dart\nfinal v = $index;\n```',
+        at: 2000 + index,
+      );
+
+      // Fill cache to capacity: keys 0 .. capacity - 1.
+      for (var i = 0; i < capacity; i++) {
+        expect(
+          CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(i)),
+          isFalse,
+        );
+      }
+      expect(CardRendererRegistry.reviewCacheLength, capacity);
+      expect(CardRendererRegistry.reviewParseCount, capacity);
+
+      // Touch entry 0 to promote it to most-recently-used; entry 1 is now LRU.
+      expect(
+        CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(0)),
+        isFalse,
+      );
+      expect(CardRendererRegistry.reviewParseCount, capacity);
+
+      // Insert one more entry; cache stays bounded and evicts entry 1, not 0.
+      expect(
+        CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(capacity)),
+        isFalse,
+      );
+      expect(CardRendererRegistry.reviewCacheLength, capacity);
+      expect(CardRendererRegistry.reviewParseCount, capacity + 1);
+
+      // Entry 0 is still cached (no additional parse).
+      expect(
+        CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(0)),
+        isFalse,
+      );
+      expect(CardRendererRegistry.reviewParseCount, capacity + 1);
+
+      // Entry 1 was evicted and triggers a fresh parse.
+      expect(
+        CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(1)),
+        isFalse,
+      );
+      expect(CardRendererRegistry.reviewCacheLength, capacity);
+      expect(CardRendererRegistry.reviewParseCount, capacity + 2);
+
+      // Plain messages without triple backticks never evict cached entries.
+      for (var i = 0; i < capacity * 2; i++) {
+        final plain = ConversationItemView(
+          id: 10000 + i,
+          speaker: 'agent',
+          author: 'Reviewer',
+          text: 'Plain streaming update #$i without fences',
+          at: 3000 + i,
+        );
+        expect(CardRendererRegistry.hasPrimaryStructuredCard(plain), isFalse);
+      }
+      expect(CardRendererRegistry.reviewParseCount, capacity + 2);
+      expect(
+        CardRendererRegistry.hasPrimaryStructuredCard(fencedItem(0)),
+        isFalse,
+      );
+      expect(CardRendererRegistry.reviewParseCount, capacity + 2);
+    });
+
+    test('CardRendererRegistry handles growing streaming messages and uppercase fences cleanly', () {
+      CardRendererRegistry.resetReviewCacheForTest();
+      addTearDown(CardRendererRegistry.resetReviewCacheForTest);
+
+      final capacity = CardRendererRegistry.reviewCacheCapacity;
+      final prefix = '```CODE-REVIEW\n{"summary":"Streaming","findings":[';
+      final buffer = StringBuffer(prefix);
+
+      // Stream more intermediate chunks than cache capacity to verify bounding.
+      for (var i = 0; i < capacity + 12; i++) {
+        if (i > 0) buffer.write(',');
+        buffer.write(
+          '{"id":"f$i","file":"lib/f$i.dart","line":${i + 1},"title":"Issue $i"}',
+        );
+        final partial = ConversationItemView(
+          id: 500,
+          speaker: 'agent',
+          author: 'Reviewer',
+          text: buffer.toString(),
+          at: 4000 + i,
+        );
+        expect(CardRendererRegistry.hasPrimaryStructuredCard(partial), isFalse);
+        expect(
+          CardRendererRegistry.reviewCacheLength,
+          lessThanOrEqualTo(capacity),
+        );
+      }
+
+      // Once the closing fence arrives, the completed message parses cleanly
+      // and subsequent calls hit the cache.
+      buffer.write(']}\n```');
+      final complete = ConversationItemView(
+        id: 500,
+        speaker: 'agent',
+        author: 'Reviewer',
+        text: buffer.toString(),
+        at: 5000,
+      );
+      expect(CardRendererRegistry.hasPrimaryStructuredCard(complete), isTrue);
+      final parsesAfterComplete = CardRendererRegistry.reviewParseCount;
+      expect(CardRendererRegistry.hasPrimaryStructuredCard(complete), isTrue);
+      expect(CardRendererRegistry.reviewParseCount, parsesAfterComplete);
+    });
   });
 
   group('GitPrActionBar AI 评审 trigger & GitDiffState highlight matching', () {
@@ -568,6 +830,8 @@ Trailing note.
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         expect(find.text('AI 评审'), findsOneWidget);
@@ -888,11 +1152,15 @@ Trailing note.
         expect(highlightedBox, isNotEmpty);
 
         // Tap AI 评审 twice while REVIEW.md read is in flight: re-entrancy guard blocks second tap.
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         await tester.tap(aiButton);
         await tester.pump();
-        await tester.tap(aiButton);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.aiReviewButton')));
         await tester.pump();
         expect(readFileCalls, 1);
 
@@ -1266,7 +1534,7 @@ Trailing note.
             ],
             child: MaterialApp(
               theme: ThemeData(extensions: const [AppVisualTokens.light]),
-              home: FTheme(
+              home: AppTheme(
                 data: systemCjkLightDesktopTheme,
                 child: const LobeShellView(),
               ),
@@ -1288,6 +1556,8 @@ Trailing note.
         await tester.tap(find.byKey(const Key('shell.rightDock.launch.diff')));
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.gitDiff.prActionsMenu')));
+        await tester.pumpAndSettle();
         final aiButton = find.byKey(const Key('shell.gitDiff.aiReviewButton'));
         expect(aiButton, findsOneWidget);
         await tester.tap(aiButton);
