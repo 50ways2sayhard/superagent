@@ -105,6 +105,20 @@ abstract interface class WorkspaceFsRepository {
     bool deleteBranch = false,
     String? ticketId,
   });
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  });
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  });
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  });
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 }
 
@@ -315,6 +329,30 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     method: method,
     deleteBranch: deleteBranch,
     ticketId: ticketId,
+  );
+
+  @override
+  Future<PrReviewThreadsView> prReviewThreads({
+    required String path,
+    int? prNumber,
+  }) => _transport.prReviewThreads(path: path, prNumber: prNumber);
+
+  @override
+  Future<PrReviewReplyResultView> prReviewReply({
+    required String path,
+    required String threadId,
+    required String body,
+  }) => _transport.prReviewReply(path: path, threadId: threadId, body: body);
+
+  @override
+  Future<PrReviewResolveResultView> prReviewResolve({
+    required String path,
+    required String threadId,
+    required bool resolved,
+  }) => _transport.prReviewResolve(
+    path: path,
+    threadId: threadId,
+    resolved: resolved,
   );
 
   @override

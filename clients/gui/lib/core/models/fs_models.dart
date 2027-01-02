@@ -1092,6 +1092,296 @@ class PrMergeResultView extends Equatable {
   List<Object?> get props => [ok, repoRoot, merged, message];
 }
 
+/// A single GitHub pull request review comment inside a [PrReviewThreadView].
+class PrReviewCommentView extends Equatable {
+  final String id;
+  final int? databaseId;
+  final String author;
+  final String? authorAssociation;
+  final bool isBot;
+  final String body;
+  final String? url;
+  final String createdAt;
+  final String? updatedAt;
+
+  const PrReviewCommentView({
+    required this.id,
+    this.databaseId,
+    required this.author,
+    this.authorAssociation,
+    this.isBot = false,
+    required this.body,
+    this.url,
+    this.createdAt = '',
+    this.updatedAt,
+  });
+
+  factory PrReviewCommentView.fromJson(Map<String, dynamic> json) {
+    final rawUrl = (json['url'] as String?)?.trim();
+    final rawAssoc = (json['authorAssociation'] as String?)?.trim();
+    final rawUpdated = (json['updatedAt'] as String?)?.trim();
+    return PrReviewCommentView(
+      id: (json['id'] as String?)?.trim() ?? '',
+      databaseId: (json['databaseId'] as num?)?.toInt(),
+      author: (json['author'] as String?)?.trim().isNotEmpty == true
+          ? (json['author'] as String).trim()
+          : 'ghost',
+      authorAssociation: rawAssoc == null || rawAssoc.isEmpty ? null : rawAssoc,
+      isBot: json['isBot'] as bool? ?? false,
+      body: json['body'] as String? ?? '',
+      url: rawUrl == null || rawUrl.isEmpty ? null : rawUrl,
+      createdAt: (json['createdAt'] as String?)?.trim() ?? '',
+      updatedAt: rawUpdated == null || rawUpdated.isEmpty ? null : rawUpdated,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    databaseId,
+    author,
+    authorAssociation,
+    isBot,
+    body,
+    url,
+    createdAt,
+    updatedAt,
+  ];
+}
+
+/// A GitHub pull request review thread returned by `/api/v1/fs/pr-review-threads`.
+class PrReviewThreadView extends Equatable {
+  final String id;
+  final String path;
+  final int? line;
+  final int? originalLine;
+
+  /// `'LEFT'` for removed/base side, `'RIGHT'` for added/head side.
+  final String diffSide;
+  final bool isResolved;
+  final bool isOutdated;
+  final String? resolvedBy;
+  final bool commentsTruncated;
+  final List<PrReviewCommentView> comments;
+
+  const PrReviewThreadView({
+    required this.id,
+    required this.path,
+    this.line,
+    this.originalLine,
+    this.diffSide = 'RIGHT',
+    this.isResolved = false,
+    this.isOutdated = false,
+    this.resolvedBy,
+    this.commentsTruncated = false,
+    this.comments = const [],
+  });
+
+  int? get effectiveLine => line ?? originalLine;
+  String get side => diffSide.toUpperCase() == 'LEFT' ? 'old' : 'new';
+  bool get isUnresolvedActive => !isResolved && !isOutdated;
+  PrReviewCommentView? get rootComment =>
+      comments.isNotEmpty ? comments.first : null;
+  PrReviewCommentView? get latestComment =>
+      comments.isNotEmpty ? comments.last : null;
+
+  PrReviewThreadView copyWith({
+    bool? isResolved,
+    bool? isOutdated,
+    String? resolvedBy,
+    bool clearResolvedBy = false,
+    bool? commentsTruncated,
+    List<PrReviewCommentView>? comments,
+  }) {
+    return PrReviewThreadView(
+      id: id,
+      path: path,
+      line: line,
+      originalLine: originalLine,
+      diffSide: diffSide,
+      isResolved: isResolved ?? this.isResolved,
+      isOutdated: isOutdated ?? this.isOutdated,
+      resolvedBy: clearResolvedBy ? null : (resolvedBy ?? this.resolvedBy),
+      commentsTruncated: commentsTruncated ?? this.commentsTruncated,
+      comments: comments ?? this.comments,
+    );
+  }
+
+  factory PrReviewThreadView.fromJson(Map<String, dynamic> json) {
+    final rawComments = json['comments'] as List<dynamic>? ?? const [];
+    final rawResolvedBy = (json['resolvedBy'] as String?)?.trim();
+    final rawSide = (json['diffSide'] as String?)?.trim().toUpperCase();
+    return PrReviewThreadView(
+      id: (json['id'] as String?)?.trim() ?? '',
+      path: (json['path'] as String?)?.trim() ?? '',
+      line: (json['line'] as num?)?.toInt(),
+      originalLine: (json['originalLine'] as num?)?.toInt(),
+      diffSide: rawSide == 'LEFT' ? 'LEFT' : 'RIGHT',
+      isResolved: json['isResolved'] as bool? ?? false,
+      isOutdated: json['isOutdated'] as bool? ?? false,
+      resolvedBy: rawResolvedBy == null || rawResolvedBy.isEmpty
+          ? null
+          : rawResolvedBy,
+      commentsTruncated: json['commentsTruncated'] as bool? ?? false,
+      comments: rawComments
+          .whereType<Map<String, dynamic>>()
+          .map(PrReviewCommentView.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    path,
+    line,
+    originalLine,
+    diffSide,
+    isResolved,
+    isOutdated,
+    resolvedBy,
+    commentsTruncated,
+    comments,
+  ];
+}
+
+/// Pull request review threads listing returned by `/api/v1/fs/pr-review-threads`.
+class PrReviewThreadsView extends Equatable {
+  final bool isGitRepo;
+  final String repoRoot;
+  final String? branch;
+  final bool ghAvailable;
+  final bool ghAuthenticated;
+  final String? ghNotice;
+  final int? prNumber;
+  final String? prUrl;
+  final bool truncated;
+  final List<PrReviewThreadView> threads;
+  final int unresolvedCount;
+  final int outdatedCount;
+  final int resolvedCount;
+
+  const PrReviewThreadsView({
+    required this.isGitRepo,
+    required this.repoRoot,
+    this.branch,
+    this.ghAvailable = true,
+    this.ghAuthenticated = true,
+    this.ghNotice,
+    this.prNumber,
+    this.prUrl,
+    this.truncated = false,
+    this.threads = const [],
+    this.unresolvedCount = 0,
+    this.outdatedCount = 0,
+    this.resolvedCount = 0,
+  });
+
+  factory PrReviewThreadsView.fromJson(Map<String, dynamic> json) {
+    final rawBranch = (json['branch'] as String?)?.trim();
+    final rawNotice = (json['ghNotice'] as String?)?.trim();
+    final rawPrUrl = (json['prUrl'] as String?)?.trim();
+    final rawThreads = json['threads'] as List<dynamic>? ?? const [];
+    final threads = rawThreads
+        .whereType<Map<String, dynamic>>()
+        .map(PrReviewThreadView.fromJson)
+        .toList();
+    return PrReviewThreadsView(
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      branch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      ghAvailable: json['ghAvailable'] as bool? ?? false,
+      ghAuthenticated: json['ghAuthenticated'] as bool? ?? false,
+      ghNotice: rawNotice == null || rawNotice.isEmpty ? null : rawNotice,
+      prNumber: (json['prNumber'] as num?)?.toInt(),
+      prUrl: rawPrUrl == null || rawPrUrl.isEmpty ? null : rawPrUrl,
+      truncated: json['truncated'] as bool? ?? false,
+      threads: threads,
+      unresolvedCount:
+          (json['unresolvedCount'] as num?)?.toInt() ??
+          threads.where((t) => t.isUnresolvedActive).length,
+      outdatedCount:
+          (json['outdatedCount'] as num?)?.toInt() ??
+          threads.where((t) => !t.isResolved && t.isOutdated).length,
+      resolvedCount:
+          (json['resolvedCount'] as num?)?.toInt() ??
+          threads.where((t) => t.isResolved).length,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    isGitRepo,
+    repoRoot,
+    branch,
+    ghAvailable,
+    ghAuthenticated,
+    ghNotice,
+    prNumber,
+    prUrl,
+    truncated,
+    threads,
+    unresolvedCount,
+    outdatedCount,
+    resolvedCount,
+  ];
+}
+
+/// Result of `/api/v1/fs/pr-review-reply`.
+class PrReviewReplyResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String threadId;
+  final PrReviewCommentView comment;
+
+  const PrReviewReplyResultView({
+    this.ok = true,
+    required this.repoRoot,
+    required this.threadId,
+    required this.comment,
+  });
+
+  factory PrReviewReplyResultView.fromJson(Map<String, dynamic> json) {
+    final rawComment = json['comment'] as Map<String, dynamic>? ?? const {};
+    return PrReviewReplyResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      threadId: json['threadId'] as String? ?? '',
+      comment: PrReviewCommentView.fromJson(rawComment),
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, threadId, comment];
+}
+
+/// Result of `/api/v1/fs/pr-review-resolve`.
+class PrReviewResolveResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String threadId;
+  final bool isResolved;
+
+  const PrReviewResolveResultView({
+    this.ok = true,
+    required this.repoRoot,
+    required this.threadId,
+    required this.isResolved,
+  });
+
+  factory PrReviewResolveResultView.fromJson(Map<String, dynamic> json) {
+    return PrReviewResolveResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      threadId: json['threadId'] as String? ?? '',
+      isResolved: json['isResolved'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, threadId, isResolved];
+}
+
 /// One GitHub repository entry returned by `/api/v1/workspace/github-repos`.
 class GithubRepoView extends Equatable {
   final String nameWithOwner;

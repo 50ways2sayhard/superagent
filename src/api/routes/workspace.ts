@@ -16,11 +16,14 @@ import {
   listGitCommits,
   listGithubRepos,
   listGitRefs,
+  listPrReviewThreads,
   mergePr,
   pushGitBranch,
   readFilePreview,
+  replyToPrReviewThread,
   revertGitFile,
   searchFiles,
+  setPrReviewThreadResolved,
   stageGitFiles,
   unstageGitFiles,
   writeFileContent,
@@ -409,6 +412,75 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         allowHostPaths: user.admin,
         checkUnfinishedTodos: (repoRoot) =>
           d.queries.findOpenTodosForRepoRoot(repoRoot, explicitTicketId),
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  // Read-only GitHub PR review thread inspection (mirrors `fs/pr-status`:
+  // non-admin users are strictly scoped to registered project directories via
+  // `allowHostPaths: user.admin`, and `readonly_debug` tokens remain blocked).
+  'fs/pr-review-threads': {
+    run: async (d, user, b) => {
+      let prNumber: number | undefined
+      if (b?.prNumber !== undefined) {
+        if (typeof b.prNumber !== 'number' || !Number.isInteger(b.prNumber) || b.prNumber <= 0) {
+          return fail(400, 'invalid prNumber')
+        }
+        prNumber = b.prNumber
+      }
+      const out = await listPrReviewThreads({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        prNumber,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/pr-review-reply': {
+    admin: true,
+    run: async (d, user, b) => {
+      let prNumber: number | undefined
+      if (b?.prNumber !== undefined) {
+        if (typeof b.prNumber !== 'number' || !Number.isInteger(b.prNumber) || b.prNumber <= 0) {
+          return fail(400, 'invalid prNumber')
+        }
+        prNumber = b.prNumber
+      }
+      const out = await replyToPrReviewThread({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        threadId: typeof b?.threadId === 'string' ? b.threadId : undefined,
+        body: typeof b?.body === 'string' ? b.body : undefined,
+        prNumber,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/pr-review-resolve': {
+    admin: true,
+    run: async (d, user, b) => {
+      let prNumber: number | undefined
+      if (b?.prNumber !== undefined) {
+        if (typeof b.prNumber !== 'number' || !Number.isInteger(b.prNumber) || b.prNumber <= 0) {
+          return fail(400, 'invalid prNumber')
+        }
+        prNumber = b.prNumber
+      }
+      const out = await setPrReviewThreadResolved({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        threadId: typeof b?.threadId === 'string' ? b.threadId : undefined,
+        resolved: typeof b?.resolved === 'boolean' ? b.resolved : undefined,
+        prNumber,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)

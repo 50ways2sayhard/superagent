@@ -49,6 +49,13 @@ class GitPrActionBar extends StatelessWidget {
   final VoidCallback onFixChecks;
   final VoidCallback onMergePr;
   final VoidCallback onDismissFeedback;
+  final int unresolvedReviewCount;
+  final int totalReviewCount;
+  final bool reviewDrawerOpen;
+  final VoidCallback? onToggleReviewDrawer;
+  final VoidCallback? onFixReviews;
+  final bool autoFixEnabled;
+  final ValueChanged<bool>? onToggleAutoFix;
 
   const GitPrActionBar({
     super.key,
@@ -76,6 +83,13 @@ class GitPrActionBar extends StatelessWidget {
     required this.onFixChecks,
     required this.onMergePr,
     required this.onDismissFeedback,
+    this.unresolvedReviewCount = 0,
+    this.totalReviewCount = 0,
+    this.reviewDrawerOpen = false,
+    this.onToggleReviewDrawer,
+    this.onFixReviews,
+    this.autoFixEnabled = false,
+    this.onToggleAutoFix,
   });
 
   @override
@@ -158,6 +172,17 @@ class GitPrActionBar extends StatelessWidget {
           destructive: true,
           enabled: !mutationBusy,
           onSelected: onFixChecks,
+        ),
+      if (effectiveCanMutate &&
+          pr != null &&
+          unresolvedReviewCount > 0 &&
+          onFixReviews != null)
+        SaMenuItem(
+          key: const Key('shell.gitDiff.fixReviewsButton'),
+          icon: const Icon(LucideIcons.wandSparkles, size: 14),
+          label: '修复评审 ($unresolvedReviewCount)',
+          enabled: !mutationBusy,
+          onSelected: onFixReviews!,
         ),
       if (pr != null)
         SaMenuItem(
@@ -323,13 +348,126 @@ class GitPrActionBar extends StatelessWidget {
                           fgColor: tokens.dangerText,
                         ),
                       if (pr.changesRequested)
-                        _StatusPill(
-                          key: const Key('shell.gitDiff.changesRequestedBadge'),
-                          icon: LucideIcons.messageSquareWarning,
-                          label: '需修改',
-                          bgColor: tokens.statusWarningSurface,
-                          borderColor: tokens.statusWarningBorder,
-                          fgColor: tokens.statusWarning,
+                        onToggleReviewDrawer != null
+                            ? FocusableInteractiveControl(
+                                key: const Key(
+                                  'shell.gitDiff.changesRequestedBadge',
+                                ),
+                                semanticLabel: '查看 PR 评审意见',
+                                onTap: onToggleReviewDrawer!,
+                                borderRadius: BorderRadius.circular(
+                                  SaTokens.radiusFull,
+                                ),
+                                child: _StatusPill(
+                                  icon: LucideIcons.messageSquareWarning,
+                                  label: '需修改',
+                                  bgColor: tokens.statusWarningSurface,
+                                  borderColor: tokens.statusWarningBorder,
+                                  fgColor: tokens.statusWarning,
+                                ),
+                              )
+                            : _StatusPill(
+                                key: const Key(
+                                  'shell.gitDiff.changesRequestedBadge',
+                                ),
+                                icon: LucideIcons.messageSquareWarning,
+                                label: '需修改',
+                                bgColor: tokens.statusWarningSurface,
+                                borderColor: tokens.statusWarningBorder,
+                                fgColor: tokens.statusWarning,
+                              ),
+                      if (onToggleReviewDrawer != null &&
+                          (unresolvedReviewCount > 0 || totalReviewCount > 0))
+                        FocusableInteractiveControl(
+                          key: const Key('shell.gitDiff.unresolvedReviewsPill'),
+                          semanticLabel: unresolvedReviewCount > 0
+                              ? '查看 $unresolvedReviewCount 条未解决评审'
+                              : '查看全部 $totalReviewCount 条 PR 评审',
+                          onTap: onToggleReviewDrawer!,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusFull,
+                          ),
+                          child: _StatusPill(
+                            icon: unresolvedReviewCount > 0
+                                ? LucideIcons.messageSquareWarning
+                                : LucideIcons.messageSquare,
+                            label: unresolvedReviewCount > 0
+                                ? '$unresolvedReviewCount 条未解决评审'
+                                : 'PR 评审 ($totalReviewCount)',
+                            bgColor: unresolvedReviewCount > 0
+                                ? tokens.statusWarningSurface
+                                : (reviewDrawerOpen
+                                      ? sa.surfaceContainerHigh
+                                      : sa.surface),
+                            borderColor: unresolvedReviewCount > 0
+                                ? tokens.statusWarningBorder
+                                : (reviewDrawerOpen
+                                      ? tokens.borderFocus
+                                      : sa.outlineVariant),
+                            fgColor: unresolvedReviewCount > 0
+                                ? tokens.statusWarning
+                                : sa.onSurface,
+                          ),
+                        ),
+                      if (effectiveCanMutate &&
+                          onToggleAutoFix != null &&
+                          pr.isOpen)
+                        FocusableInteractiveControl(
+                          key: const Key('shell.gitDiff.autoFixToggle'),
+                          semanticLabel: autoFixEnabled
+                              ? '关闭 PR 自动修复'
+                              : '开启 PR 自动修复',
+                          onTap: () => onToggleAutoFix!(!autoFixEnabled),
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusFull,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: autoFixEnabled
+                                  ? tokens.statusSuccessSurface
+                                  : sa.surface,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusFull,
+                              ),
+                              border: Border.all(
+                                color: autoFixEnabled
+                                    ? tokens.statusSuccessBorder
+                                    : sa.outlineVariant,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: autoFixEnabled
+                                        ? tokens.statusSuccess
+                                        : sa.outline,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  autoFixEnabled
+                                      ? 'Auto-fix: 开'
+                                      : 'Auto-fix: 关',
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: autoFixEnabled
+                                        ? tokens.statusSuccess
+                                        : sa.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                     ] else if (prLoading)
                       SizedBox(
