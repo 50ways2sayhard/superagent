@@ -46,8 +46,8 @@ import { ScriptedAgent, tempDbPath } from '../support/fakes.ts'
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
   cards: RoleCard[] = []
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
@@ -55,7 +55,7 @@ class ScriptedRoleSessions implements RoleSessions {
   }
   async send(card: RoleCard): Promise<void> {
     this.cards.push(card)
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -197,9 +197,9 @@ test('1 & 2: pre-allocated session_id, RoleConfig.id rename/delete snapshots, un
   })
   planSessions.updateRoles = (next) => updatedRolesLog.push([...next])
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: '步骤完成' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: '步骤完成' })
     }
   })
 
@@ -367,12 +367,12 @@ test('3 & 4: plan:<id> direct routing bypasses Global Router, continue_task reus
   })
 
   let roleFollowupCount = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: '第一轮验证完成' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: '第一轮验证完成' })
     } else if (card.kind === 'followup') {
       roleFollowupCount++
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: '第二轮验证完成' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: '第二轮验证完成' })
     }
   })
 
@@ -486,17 +486,17 @@ test('5, 6 & 7: Lead-First 3-attempt cap, execution update_plan changeSummary + 
   })
 
   let waitingRounds = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       waitingRounds++
       // Keep asking waiting questions 4 times to hit the 3-attempt Lead-First cap.
       if (waitingRounds <= MAX_PLAN_LEAD_CONTINUES + 1) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'waiting',
           summary: `第 ${waitingRounds} 次提问`,
         })
       } else {
-        engine.report(card.ticketId, card.role, { status: 'ready', summary: '最终完成' })
+        await engine.report(card.ticketId, card.role, { status: 'ready', summary: '最终完成' })
       }
     }
   })
@@ -759,7 +759,7 @@ test('plans/message keeps pasted images on the plan channel item, including imag
     allowlist: ['alice'],
     sources: [],
     mainSession: routerSession,
-    roleSessions: new ScriptedRoleSessions(() => {}),
+    roleSessions: new ScriptedRoleSessions(async () => {}),
     planSessions,
     executor: runner,
     roles: ROLES,
@@ -1127,9 +1127,9 @@ test('conversation provenance: child_report, direct, forwarded, system origins +
     }
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary:
           '### 一句话结论\n\n步骤 s1 已通过所有核心测试。\n\n| 项 | 结果 |\n|---|---|\n| 单元测试 | PASS |',
@@ -1309,7 +1309,7 @@ test('plan_context keeps the waking human message inside the harness 50KB tool-o
     sources: [],
     mainSession: routerSession,
     planSessions,
-    roleSessions: new ScriptedRoleSessions(() => {}),
+    roleSessions: new ScriptedRoleSessions(async () => {}),
     executor: runner,
     roles: ROLES,
     now: () => (t += 1000),
@@ -1437,12 +1437,12 @@ test('10: inspectTask includes last 5 concise recentActivity entries while worke
     }
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const spawned = engine.spawn(card.ticketId, card.role, { prompt: 'run checks' })
       assert.equal(spawned.ok, true)
     } else if (card.kind === 'worker_report') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
     }
   })
 
@@ -1577,9 +1577,12 @@ test('update_plan guardrails: spec-only contract, no-op/shrink rejection, pendin
     }
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Implemented cleanly' })
+      await engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'Implemented cleanly',
+      })
     }
   })
 
@@ -1852,7 +1855,7 @@ test('Plan step tickets reporting a PR end cleanly without binding follows, unbl
     if (card.kind === 'child_report') childReportCards.push(card)
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       assert.equal(
         engine.spawn(card.ticketId, card.role, { prompt: 'implement and push PR' }).ok,
@@ -1862,21 +1865,25 @@ test('Plan step tickets reporting a PR end cleanly without binding follows, unbl
     }
     if (card.kind === 'worker_report') {
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          summary: `Done with ${PR_URL}`,
-          pr: PR_URL,
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            summary: `Done with ${PR_URL}`,
+            pr: PR_URL,
+          })
+        ).ok,
         true,
       )
       return
     }
     if (card.kind === 'followup') {
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          summary: 'Accepted legacy step receipt',
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            summary: 'Accepted legacy step receipt',
+          })
+        ).ok,
         true,
       )
     }
@@ -2062,7 +2069,7 @@ test('PlanSession close_task accepts person/review ready child tickets without r
     }
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'followup' && card.ticketId === s1TicketId) {
       s1FollowupCount++
     }
@@ -2070,11 +2077,13 @@ test('PlanSession close_task accepts person/review ready child tickets without r
       if (!s1TicketId) {
         s1TicketId = card.ticketId
         assert.equal(
-          engine.report(card.ticketId, card.role, {
-            status: 'ready',
-            needsDecision: true,
-            summary: 'Ready for acceptance',
-          }).ok,
+          (
+            await engine.report(card.ticketId, card.role, {
+              status: 'ready',
+              needsDecision: true,
+              summary: 'Ready for acceptance',
+            })
+          ).ok,
           true,
         )
         return
@@ -2083,10 +2092,12 @@ test('PlanSession close_task accepts person/review ready child tickets without r
         s2TicketId = card.ticketId
       }
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          summary: 'Step 2 done',
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            summary: 'Step 2 done',
+          })
+        ).ok,
         true,
       )
     }
@@ -2376,16 +2387,18 @@ test('close_task prompt enforces reverse topological order and stale ticket_defe
     planEngineRef = engine
   })
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       if (!s1Id) {
         s1Id = card.ticketId
         assert.equal(
-          engine.report(card.ticketId, card.role, {
-            status: 'ready',
-            needsDecision: true,
-            summary: 's1 awaiting review',
-          }).ok,
+          (
+            await engine.report(card.ticketId, card.role, {
+              status: 'ready',
+              needsDecision: true,
+              summary: 's1 awaiting review',
+            })
+          ).ok,
           true,
         )
         return
@@ -2397,11 +2410,13 @@ test('close_task prompt enforces reverse topological order and stale ticket_defe
     }
     if (card.kind === 'followup' && card.ticketId === s2Id) {
       assert.equal(
-        engine.report(card.ticketId, card.role, {
-          status: 'ready',
-          needsDecision: true,
-          summary: 's2 awaiting review',
-        }).ok,
+        (
+          await engine.report(card.ticketId, card.role, {
+            status: 'ready',
+            needsDecision: true,
+            summary: 's2 awaiting review',
+          })
+        ).ok,
         true,
       )
     }

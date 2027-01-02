@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -74,8 +75,8 @@ class InlineTaskCard extends StatelessWidget {
       final resolvedId = targetId;
       return () => _openPlan(context, resolvedId);
     }
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final uri = parseAllowedExternalUri(trimmed);
+    if (uri != null) {
       return () => launchUrl(uri, mode: LaunchMode.externalApplication);
     }
     return null;
@@ -84,8 +85,7 @@ class InlineTaskCard extends StatelessWidget {
   IconData _linkIconFor(String link) {
     final trimmed = link.trim();
     if (trimmed.startsWith('@plan:')) return LucideIcons.listChecks;
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    if (parseAllowedExternalUri(trimmed) != null) {
       return LucideIcons.externalLink;
     }
     return LucideIcons.link;
