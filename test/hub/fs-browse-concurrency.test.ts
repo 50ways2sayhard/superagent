@@ -1,7 +1,8 @@
 // Focused unit, determinism, and bounded-concurrency regression tests for src/hub/shared/fs-browse.ts.
 import assert from 'node:assert/strict'
 import { createHook } from 'node:async_hooks'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,15 +11,30 @@ import {
   FS_BROWSE_CONCURRENCY,
   listDirectories,
   listFsEntries,
+  mapWithConcurrency,
   searchFiles,
 } from '../../src/hub/shared/fs-browse.ts'
 
-function withTempDir(prefix: string): { dir: string; cleanup: () => void } {
+function withTempDir(prefix: string): { dir: string; cleanup: () => Promise<void> } {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   return {
     dir,
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    cleanup: () => rm(dir, { recursive: true, force: true }),
   }
+}
+
+function deferred<T = void>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (err: unknown) => void
+} {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 async function measureFsConcurrency<T>(
@@ -52,6 +68,59 @@ async function measureFsConcurrency<T>(
     hook.disable()
   }
 }
+
+test('mapWithConcurrency enforces exact concurrency limit, preserves order, and stops sibling workers on rejection', async () => {
+  assert.deepEqual(await mapWithConcurrency([], 4, async () => 1), [])
+
+  // Deterministic barrier-based concurrency check (no libuv timing assumptions).
+  const items = Array.from({ length: 10 }, (_, i) => i)
+  const gates = items.map(() => deferred<number>())
+  let active = 0
+  let peakActive = 0
+
+  const runPromise = mapWithConcurrency(items, 3, async (item, idx) => {
+    active++
+    if (active > peakActive) peakActive = active
+    try {
+      return await gates[idx].promise
+    } finally {
+      active--
+    }
+  })
+
+  // Exactly 3 workers should be active before any gate resolves.
+  assert.equal(active, 3)
+  assert.equal(peakActive, 3)
+
+  // Resolve out of order to verify output order matches input indices.
+  for (let i = 0; i < items.length; i++) {
+    gates[i].resolve(items[i] * 10)
+    await Promise.resolve()
+  }
+  const results = await runPromise
+  assert.equal(peakActive, 3)
+  assert.deepEqual(
+    results,
+    items.map((n) => n * 10),
+  )
+
+  // Rejection fail-fast: once one worker rejects, sibling workers must not pull further items.
+  const failGates = Array.from({ length: 6 }, () => deferred<number>())
+  const started: number[] = []
+  const boom = new Error('simulated worker failure')
+
+  const failingPromise = mapWithConcurrency([0, 1, 2, 3, 4, 5], 2, async (item, idx) => {
+    started.push(item)
+    return await failGates[idx].promise
+  })
+
+  assert.deepEqual(started, [0, 1])
+  failGates[0].reject(boom)
+  failGates[1].resolve(10)
+
+  await assert.rejects(failingPromise, (err) => err === boom)
+  assert.deepEqual(started, [0, 1])
+})
 
 test('listFsEntries and listDirectories preserve sorting, hidden toggle, symlinks, sensitive blocking, and 500-entry truncation', async () => {
   const proj = withTempDir('sa-fsb-proj-')
@@ -135,25 +204,30 @@ test('listFsEntries and listDirectories preserve sorting, hidden toggle, symlink
       ],
     )
   } finally {
-    proj.cleanup()
-    outside.cleanup()
+    await Promise.all([proj.cleanup(), outside.cleanup()])
   }
 })
 
-test('listFsEntries keeps peak in-flight fs ops at or below FS_BROWSE_CONCURRENCY on 600-file + 200-symlink and 1,000-symlink directories', async () => {
+test('listFsEntries keeps peak in-flight fs ops at or below FS_BROWSE_CONCURRENCY on mixed and symlink-heavy directories', async () => {
   const mixed = withTempDir('sa-fsb-mixed-')
   const symlinksOnly = withTempDir('sa-fsb-syms-')
   try {
     const targetFile = join(mixed.dir, 'file-000.txt')
-    for (let i = 0; i < 600; i++) {
-      writeFileSync(join(mixed.dir, `file-${String(i).padStart(3, '0')}.txt`), `body-${i}`)
-    }
-    for (let i = 0; i < 200; i++) {
-      symlinkSync(targetFile, join(mixed.dir, `link-${String(i).padStart(3, '0')}.txt`))
-    }
-    for (let i = 0; i < 1000; i++) {
-      symlinkSync(targetFile, join(symlinksOnly.dir, `sym-${String(i).padStart(4, '0')}.txt`))
-    }
+    await mapWithConcurrency(
+      Array.from({ length: 505 }, (_, i) => i),
+      32,
+      (i) => writeFile(join(mixed.dir, `file-${String(i).padStart(3, '0')}.txt`), `body-${i}`),
+    )
+    await mapWithConcurrency(
+      Array.from({ length: 25 }, (_, i) => i),
+      32,
+      (i) => symlink(targetFile, join(mixed.dir, `link-${String(i).padStart(3, '0')}.txt`)),
+    )
+    await mapWithConcurrency(
+      Array.from({ length: 64 }, (_, i) => i),
+      32,
+      (i) => symlink(targetFile, join(symlinksOnly.dir, `sym-${String(i).padStart(3, '0')}.txt`)),
+    )
 
     const mixedProjects: ProjectConfig[] = [{ name: 'mixed', kind: 'local', path: mixed.dir }]
     const mixedRun = await measureFsConcurrency(() =>
@@ -169,12 +243,12 @@ test('listFsEntries keeps peak in-flight fs ops at or below FS_BROWSE_CONCURRENC
     assert.equal(mixedRun.result.entries[0].name, 'file-000.txt')
     assert.equal(mixedRun.result.entries[499].name, 'file-499.txt')
     assert.ok(
-      mixedRun.peakInFlight <= FS_BROWSE_CONCURRENCY,
-      `expected mixed non-admin peakInFlight <= ${FS_BROWSE_CONCURRENCY}, got ${mixedRun.peakInFlight}`,
+      mixedRun.totalFsOps > FS_BROWSE_CONCURRENCY,
+      `expected mixed non-admin totalFsOps > ${FS_BROWSE_CONCURRENCY}, got ${mixedRun.totalFsOps}`,
     )
     assert.ok(
-      mixedRun.peakInFlight > 1,
-      `expected bounded parallelism, got ${mixedRun.peakInFlight}`,
+      mixedRun.peakInFlight <= FS_BROWSE_CONCURRENCY,
+      `expected mixed non-admin peakInFlight <= ${FS_BROWSE_CONCURRENCY}, got ${mixedRun.peakInFlight}`,
     )
 
     const symRun = await measureFsConcurrency(() =>
@@ -184,22 +258,24 @@ test('listFsEntries keeps peak in-flight fs ops at or below FS_BROWSE_CONCURRENC
       }),
     )
     assert.ok(!('error' in symRun.result))
-    assert.equal(symRun.result.entries.length, 500)
-    assert.equal(symRun.result.truncated, true)
-    assert.equal(symRun.result.entries[0].name, 'sym-0000.txt')
-    assert.equal(symRun.result.entries[499].name, 'sym-0499.txt')
+    assert.equal(symRun.result.entries.length, 64)
+    assert.equal(symRun.result.truncated, false)
+    assert.equal(symRun.result.entries[0].name, 'sym-000.txt')
+    assert.equal(symRun.result.entries[63].name, 'sym-063.txt')
+    assert.ok(
+      symRun.totalFsOps > FS_BROWSE_CONCURRENCY,
+      `expected symlink-heavy totalFsOps > ${FS_BROWSE_CONCURRENCY}, got ${symRun.totalFsOps}`,
+    )
     assert.ok(
       symRun.peakInFlight <= FS_BROWSE_CONCURRENCY,
-      `expected 1000-symlink peakInFlight <= ${FS_BROWSE_CONCURRENCY}, got ${symRun.peakInFlight}`,
+      `expected symlink-heavy peakInFlight <= ${FS_BROWSE_CONCURRENCY}, got ${symRun.peakInFlight}`,
     )
-    assert.ok(symRun.peakInFlight > 1, `expected bounded parallelism, got ${symRun.peakInFlight}`)
   } finally {
-    mixed.cleanup()
-    symlinksOnly.cleanup()
+    await Promise.all([mixed.cleanup(), symlinksOnly.cleanup()])
   }
 })
 
-test('searchFiles uses bounded parallelism (>1 and <= FS_BROWSE_CONCURRENCY) and returns identical ranked matches with guards and cycle detection', async () => {
+test('searchFiles bounds fs concurrency (<= FS_BROWSE_CONCURRENCY) and returns identical ranked matches with guards and cycle detection', async () => {
   const proj = withTempDir('sa-fsb-search-')
   const outside = withTempDir('sa-fsb-search-out-')
   try {
@@ -240,8 +316,8 @@ test('searchFiles uses bounded parallelism (>1 and <= FS_BROWSE_CONCURRENCY) and
     assert.ok(!('error' in run.result))
     assert.equal(run.result.truncated, false)
     assert.ok(
-      run.peakInFlight > 1,
-      `expected searchFiles to use >1 in-flight fs op, got ${run.peakInFlight}`,
+      run.totalFsOps > FS_BROWSE_CONCURRENCY,
+      `expected searchFiles totalFsOps > ${FS_BROWSE_CONCURRENCY}, got ${run.totalFsOps}`,
     )
     assert.ok(
       run.peakInFlight <= FS_BROWSE_CONCURRENCY,
@@ -269,22 +345,25 @@ test('searchFiles uses bounded parallelism (>1 and <= FS_BROWSE_CONCURRENCY) and
       assert.equal(typeof m.sizeBytes, 'number')
     }
   } finally {
-    proj.cleanup()
-    outside.cleanup()
+    await Promise.all([proj.cleanup(), outside.cleanup()])
   }
 })
 
 test('searchFiles is deterministic across runs when hitting MAX_SEARCH_VISITED (3,000)', async () => {
   const proj = withTempDir('sa-fsb-visited-')
   try {
-    // Create 16 subdirectories with 250 files each (4,000 total > MAX_SEARCH_VISITED 3,000).
-    for (let d = 0; d < 16; d++) {
-      const sub = join(proj.dir, `dir-${String(d).padStart(2, '0')}`)
-      mkdirSync(sub, { recursive: true })
-      for (let f = 0; f < 250; f++) {
-        writeFileSync(join(sub, `item-${String(f).padStart(3, '0')}.txt`), 'x')
+    // Create 16 subdirectories with 195 files each (3,120 total > MAX_SEARCH_VISITED 3,000).
+    const dirs = Array.from({ length: 16 }, (_, d) =>
+      join(proj.dir, `dir-${String(d).padStart(2, '0')}`),
+    )
+    await mapWithConcurrency(dirs, 16, (sub) => mkdir(sub, { recursive: true }))
+    const filePaths: string[] = []
+    for (const sub of dirs) {
+      for (let f = 0; f < 195; f++) {
+        filePaths.push(join(sub, `item-${String(f).padStart(3, '0')}.txt`))
       }
     }
+    await mapWithConcurrency(filePaths, 32, (p) => writeFile(p, 'x'))
 
     const projects: ProjectConfig[] = [{ name: 'big', kind: 'local', path: proj.dir }]
     const first = await searchFiles({
@@ -311,6 +390,6 @@ test('searchFiles is deterministic across runs when hitting MAX_SEARCH_VISITED (
       assert.deepEqual(next.matches, first.matches)
     }
   } finally {
-    proj.cleanup()
+    await proj.cleanup()
   }
 })

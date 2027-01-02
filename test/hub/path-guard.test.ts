@@ -41,6 +41,8 @@ test('isPathInside allows equal and child paths', () => {
   assert.equal(isPathInside('/tmp/workspace', '/tmp/workspace'), true)
   assert.equal(isPathInside('/tmp/workspace/file.ts', '/tmp/workspace'), true)
   assert.equal(isPathInside('/tmp/workspace/a/b/c.ts', '/tmp/workspace'), true)
+  assert.equal(isPathInside('/', '/'), true)
+  assert.equal(isPathInside('/tmp/workspace/file.ts', '/'), true)
 })
 
 test('isPathInside rejects parent escapes, sibling prefix traps, and outside paths', () => {

@@ -120,7 +120,7 @@ function errorCode(e: unknown): string | undefined {
   return (e as { code?: string } | null)?.code
 }
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
   fn: (item: T, index: number) => Promise<R>,
@@ -129,11 +129,17 @@ async function mapWithConcurrency<T, R>(
   const limit = Math.max(1, Math.min(concurrency, items.length))
   const results = new Array<R>(items.length)
   let nextIndex = 0
+  let failed = false
 
   async function worker(): Promise<void> {
-    while (nextIndex < items.length) {
+    while (!failed && nextIndex < items.length) {
       const idx = nextIndex++
-      results[idx] = await fn(items[idx], idx)
+      try {
+        results[idx] = await fn(items[idx], idx)
+      } catch (err) {
+        failed = true
+        throw err
+      }
     }
   }
 
@@ -938,7 +944,7 @@ export async function searchFiles(input: {
               const item = budgeted[idx]
               try {
                 const realEntryPath = await realpath(item.fullPath)
-                if (realEntryPath !== rootReal && !realEntryPath.startsWith(rootReal + sep)) {
+                if (!isPathInside(realEntryPath, rootReal)) {
                   return null
                 }
                 const st = await stat(realEntryPath)
