@@ -569,8 +569,10 @@ export async function init(o: Opts): Promise<number> {
     missing,
   }
 
+  const hasFailure = Boolean(daemonError || projectError || restartRequired)
+
   if (o.json) {
-    return print({
+    print({
       dir,
       hubUrl,
       admin,
@@ -605,6 +607,7 @@ export async function init(o: Opts): Promise<number> {
       daemonError: daemonError ?? null,
       restartRequired,
     })
+    return hasFailure ? 1 : 0
   }
 
   console.log(`initialized ${dir} (admin ${admin})`)
@@ -754,7 +757,7 @@ export async function init(o: Opts): Promise<number> {
     }
     console.log(`  superagent ask "write hello.py" --wait            # in another terminal`)
   }
-  return 0
+  return hasFailure ? 1 : 0
 }
 
 function which(

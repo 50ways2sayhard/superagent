@@ -407,7 +407,7 @@ test('init preserves malformed or invalid projects.yaml with a warning and still
   writeFileSync(projectsPath, brokenYaml)
 
   const syntaxRes = await sa(['init', '--admin', 'me', '--no-start'], envWithGit, repoDir)
-  assert.equal(syntaxRes.code, 0, syntaxRes.err)
+  assert.equal(syntaxRes.code, 1, syntaxRes.err)
   assert.equal(readFileSync(projectsPath, 'utf8'), brokenYaml)
   assert.match(syntaxRes.out, /warning:.*projects\.yaml/i)
   assert.doesNotMatch(syntaxRes.out, /^\s+project:/m)
@@ -422,7 +422,7 @@ test('init preserves malformed or invalid projects.yaml with a warning and still
     envWithGit,
     repoDir,
   )
-  assert.equal(schemaRes.code, 0, schemaRes.err)
+  assert.equal(schemaRes.code, 1, schemaRes.err)
   assert.equal(readFileSync(projectsPath, 'utf8'), invalidSchemaYaml)
   assert.match(schemaRes.out, /warning:.*projects\.yaml.*projects must be a list/i)
   assert.doesNotMatch(schemaRes.out, /^\s+project:/m)
@@ -434,7 +434,7 @@ test('init preserves malformed or invalid projects.yaml with a warning and still
   writeFileSync(projectsPath, duplicateNamesYaml)
 
   const dupRes = await sa(['init', '--admin', 'me', '--force', '--no-start'], envWithGit, repoDir)
-  assert.equal(dupRes.code, 0, dupRes.err)
+  assert.equal(dupRes.code, 1, dupRes.err)
   assert.equal(readFileSync(projectsPath, 'utf8'), duplicateNamesYaml)
   assert.match(dupRes.out, /warning:.*projects\.yaml/i)
   assert.doesNotMatch(dupRes.out, /^\s+project:/m)
@@ -548,20 +548,20 @@ test('init --json reports --no-project, projectError, daemonError, and savedLogi
   assert.equal(noProjJson.projectError, null)
   assert.equal(existsSync(join(m.dir, 'projects.yaml')), false)
 
-  // 2. Corrupt projects.yaml populates projectError cleanly in JSON output.
+  // 2. Corrupt projects.yaml populates projectError cleanly in JSON output and exits 1.
   writeFileSync(join(m.dir, 'projects.yaml'), 'projects: [invalid: yaml: :::', 'utf8')
   const projErr = await sa(
     ['init', '--admin', 'me', '--force', '--no-start', '--json'],
     envWithGit,
     repoDir,
   )
-  assert.equal(projErr.code, 0, projErr.err)
+  assert.equal(projErr.code, 1, projErr.err)
   const projErrJson = JSON.parse(projErr.out)
   assert.equal(projErrJson.project, null)
   assert.equal(typeof projErrJson.projectError, 'string')
   assert.ok(projErrJson.projectError.length > 0)
 
-  // 3. Occupied non-SuperAgent port populates daemonError without throwing.
+  // 3. Occupied non-SuperAgent port populates daemonError without throwing and exits 1 in both JSON and text modes.
   const blocker = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' }).end('not superagent')
   })
@@ -576,11 +576,19 @@ test('init --json reports --no-project, projectError, daemonError, and savedLogi
     envWithGit,
     repoDir,
   )
-  assert.equal(daemonErr.code, 0, daemonErr.err)
+  assert.equal(daemonErr.code, 1, daemonErr.err)
   const daemonErrJson = JSON.parse(daemonErr.out)
   assert.equal(daemonErrJson.daemon, null)
   assert.equal(typeof daemonErrJson.daemonError, 'string')
   assert.match(daemonErrJson.daemonError, /already in use|not a superagent/i)
+
+  const daemonErrPlain = await sa(
+    ['init', '--admin', 'me', '--force', '--no-project', '--port', String(blockedPort)],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(daemonErrPlain.code, 1, daemonErrPlain.err)
+  assert.match(daemonErrPlain.out, /warning: could not start daemon automatically/i)
 
   // 4. --dir targeting a different hub than existing client.json keeps savedLogin=false and emits token.
   const otherDir = join(m.root, 'other-hub-dir')
@@ -650,7 +658,7 @@ test('init --force restarts an active managed daemon so rotated token works imme
   const st = await sa(['status'], env)
   assert.equal(st.code, 0, st.err)
 
-  // --force with --no-start while managed daemon is active warns and sets restartRequired: true.
+  // --force with --no-start while managed daemon is active warns, sets restartRequired: true, and exits 1.
   const noStartJsonRes = await sa(
     [
       'init',
@@ -665,7 +673,7 @@ test('init --force restarts an active managed daemon so rotated token works imme
     ],
     env,
   )
-  assert.equal(noStartJsonRes.code, 0, noStartJsonRes.err)
+  assert.equal(noStartJsonRes.code, 1, noStartJsonRes.err)
   const noStartJson = JSON.parse(noStartJsonRes.out)
   assert.equal(noStartJson.daemon, null)
   assert.equal(noStartJson.restartRequired, true)
@@ -674,7 +682,7 @@ test('init --force restarts an active managed daemon so rotated token works imme
     ['init', '--admin', 'me', '--port', String(port), '--force', '--no-start', '--no-project'],
     env,
   )
-  assert.equal(noStartPlain.code, 0, noStartPlain.err)
+  assert.equal(noStartPlain.code, 1, noStartPlain.err)
   assert.match(noStartPlain.out, /warning:.*still running.*previous admin token/i)
   assert.match(noStartPlain.out, /superagent daemon restart/)
   assert.doesNotMatch(noStartPlain.out, /superagent ask/)
@@ -706,7 +714,7 @@ test('init --force against an external Hub leaves it alive, warns, and sets rest
     ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project', '--json'],
     env,
   )
-  assert.equal(forcedJsonRes.code, 0, forcedJsonRes.err)
+  assert.equal(forcedJsonRes.code, 1, forcedJsonRes.err)
   const forcedJson = JSON.parse(forcedJsonRes.out)
   assert.equal(forcedJson.daemon?.external, true)
   assert.equal(forcedJson.restartRequired, true)
@@ -719,7 +727,7 @@ test('init --force against an external Hub leaves it alive, warns, and sets rest
     ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project'],
     env,
   )
-  assert.equal(forcedPlain.code, 0, forcedPlain.err)
+  assert.equal(forcedPlain.code, 1, forcedPlain.err)
   assert.match(forcedPlain.out, /warning:.*external hub.*previous admin token/i)
   assert.doesNotMatch(forcedPlain.out, /superagent ask/)
 })
@@ -756,7 +764,7 @@ test('init --force refuses to kill an unrelated live process referenced by a sta
     ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project', '--json'],
     env,
   )
-  assert.equal(forced.code, 0, forced.err)
+  assert.equal(forced.code, 1, forced.err)
   const parsed = JSON.parse(forced.out)
   assert.equal(parsed.daemon, null)
   assert.match(parsed.daemonError, /refusing to stop pid/i)
@@ -809,7 +817,7 @@ test('init --force --port <other> pre-probes target port before stopping a healt
     ['init', '--admin', 'me', '--port', String(extPort), '--force', '--no-project', '--json'],
     env,
   )
-  assert.equal(forceExt.code, 0, forceExt.err)
+  assert.equal(forceExt.code, 1, forceExt.err)
   const forceExtJson = JSON.parse(forceExt.out)
   assert.equal(forceExtJson.daemon?.external, true)
   assert.equal(forceExtJson.daemon?.pid, 999999)
@@ -831,7 +839,7 @@ test('init --force --port <other> pre-probes target port before stopping a healt
     ['init', '--admin', 'me', '--port', String(otherPort), '--force', '--no-project', '--json'],
     env,
   )
-  assert.equal(forceOther.code, 0, forceOther.err)
+  assert.equal(forceOther.code, 1, forceOther.err)
   const forceOtherJson = JSON.parse(forceOther.out)
   assert.equal(forceOtherJson.daemon, null)
   assert.match(forceOtherJson.daemonError, /already in use/i)
