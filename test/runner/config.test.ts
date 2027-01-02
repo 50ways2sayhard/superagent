@@ -8,7 +8,12 @@ import {
   saveRunnerProfiles,
   toProfileInfo,
 } from '../../src/adapters/runner/runtime.ts'
-import { parseProfileEnv, type ProfileInfo } from '../../src/protocol/assignment.ts'
+import {
+  agentSupportsMaxCostUsd,
+  parseMaxCostUsd,
+  parseProfileEnv,
+  type ProfileInfo,
+} from '../../src/protocol/assignment.ts'
 import { tempDbPath } from '../support/fakes.ts'
 
 const workersYaml = (profile: string) => {
@@ -435,4 +440,42 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, 
       ),
     /max_turns \(10\) conflicts with --max-turns 50/,
   )
+})
+
+test('agentSupportsMaxCostUsd and parseMaxCostUsd gate budget caps by agent capability', () => {
+  assert.equal(agentSupportsMaxCostUsd('claude_code'), true)
+  assert.equal(agentSupportsMaxCostUsd('pi'), true)
+  assert.equal(agentSupportsMaxCostUsd('codex'), false)
+
+  assert.equal(parseMaxCostUsd(5.5, 'maxCostUsd', 'claude_code'), 5.5)
+  assert.equal(parseMaxCostUsd(2.25, 'maxCostUsd', 'pi'), 2.25)
+  assert.equal(parseMaxCostUsd(undefined, 'maxCostUsd', 'codex'), undefined)
+  assert.equal(parseMaxCostUsd(null, 'maxCostUsd', 'codex'), undefined)
+  assert.throws(
+    () => parseMaxCostUsd(5, 'maxCostUsd', 'codex'),
+    /maxCostUsd is only supported for claude_code and pi profiles/,
+  )
+})
+
+test('loadRunnerConfig tolerates legacy codex max_cost_usd on boot and logs a startup warning', async () => {
+  const warnings: string[] = []
+  const origWarn = console.warn
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((a) => String(a)).join(' '))
+  }
+  try {
+    const loaded = await loadRunnerConfig(
+      workersYaml(
+        '{ id: codex-legacy, agent: codex, provider: { name: openai, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5.0, max_turns: 40 }',
+      ),
+    )
+    const info = toProfileInfo(loaded.config.profiles[0])
+    assert.equal(info.agent, 'codex')
+    assert.equal(info.maxCostUsd, 5.0)
+    assert.equal(info.maxTurns, 40)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /codex-legacy.*max_cost_usd.*not enforced.*codex/i)
+  } finally {
+    console.warn = origWarn
+  }
 })

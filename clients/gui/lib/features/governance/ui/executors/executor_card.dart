@@ -12,17 +12,6 @@ import '../shared/thinking_level_options.dart';
 
 import 'package:superagent_ui/superagent_ui.dart';
 
-/// Formats a USD budget cap with at least 2 decimal places while preserving
-/// significant sub-cent precision (e.g. `5.0 -> 5.00`, `0.001 -> 0.001`).
-String _formatBudgetUsd(double value) {
-  final fixed2 = value.toStringAsFixed(2);
-  if (value >= 0.01 && (double.parse(fixed2) - value).abs() < 1e-9) {
-    return fixed2;
-  }
-  final raw = value.toStringAsFixed(6).replaceFirst(RegExp(r'0+$'), '');
-  return raw.endsWith('.') ? '${raw}00' : raw;
-}
-
 /// Read-only card displaying a configured local executor (`workers.yaml` profile).
 class ExecutorCard extends StatelessWidget {
   final FleetProfileView profile;
@@ -90,17 +79,59 @@ class ExecutorCard extends StatelessWidget {
     );
   }
 
+  Widget? _buildLegacyBudgetChip(BuildContext context) {
+    final maxCostUsd = profile.maxCostUsd;
+    if (maxCostUsd == null || agentSupportsMaxCostUsd(profile.agent)) {
+      return null;
+    }
+    final tokens = context.visualTokens;
+    final agentName = profile.agent == 'codex'
+        ? 'Codex'
+        : executorAgentLabel(profile.agent);
+    final label = '费用上限：\$${formatBudgetUsd(maxCostUsd)}（$agentName 未生效）';
+    return Container(
+      key: Key('shell.executors.legacyBudgetChip.${profile.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: tokens.statusWarningSurface,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        border: Border.all(color: tokens.statusWarningBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            LucideIcons.triangleAlert,
+            key: Key('shell.executors.legacyBudgetWarning.${profile.id}'),
+            size: 12,
+            color: tokens.statusWarning,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: tokens.statusWarning,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final permissionChip = _buildPermissionChip(context);
+    final legacyBudgetChip = _buildLegacyBudgetChip(context);
     final details = <String>[
       '模型服务：${profile.providerName}（${executorProviderKindLabel(profile.providerKind)}）${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
       if (profile.effort != null && profile.effort!.isNotEmpty)
         '思考强度：${thinkingLevelLabel(profile.effort!)}',
       if (profile.maxConcurrent != null) '最大并发：${profile.maxConcurrent}',
-      if (profile.maxCostUsd != null)
-        '费用上限：\$${_formatBudgetUsd(profile.maxCostUsd!)}',
+      if (profile.maxCostUsd != null && agentSupportsMaxCostUsd(profile.agent))
+        '费用上限：\$${formatBudgetUsd(profile.maxCostUsd!)}',
       if (profile.maxTurns != null) '最大轮次：${profile.maxTurns}',
       if (profile.env.isNotEmpty) '环境变量：${profile.env.length} 项',
       if (profile.satisfies.isNotEmpty) '适用能力：${profile.satisfies.join("、")}',
@@ -179,6 +210,7 @@ class ExecutorCard extends StatelessWidget {
               children: [
                 ?permissionChip,
                 for (final detail in details) MetaInfoChip(label: detail),
+                ?legacyBudgetChip,
               ],
             ),
           ],

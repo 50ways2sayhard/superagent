@@ -229,6 +229,9 @@ String? validateExecutorForm({
   double? parsedMaxCost;
   final cleanMaxCost = maxCostUsdText?.trim() ?? '';
   if (cleanMaxCost.isNotEmpty) {
+    if (!agentSupportsMaxCostUsd(cleanAgent)) {
+      return '单次费用上限 (USD) 仅适用于 Claude Code 和 pi 执行器';
+    }
     parsedMaxCost = double.tryParse(cleanMaxCost);
     if (parsedMaxCost == null ||
         !parsedMaxCost.isFinite ||
@@ -415,6 +418,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   final _argsController = TextEditingController();
   final _maxConcurrentController = TextEditingController();
   final _maxCostUsdController = TextEditingController();
+  final _disabledMaxCostUsdController = TextEditingController();
   final _maxTurnsController = TextEditingController();
   final List<_EnvRow> _envRows = [];
 
@@ -467,7 +471,9 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       _capabilitiesController.text = p.capabilities.join(', ');
       _binController.text = p.bin ?? '';
       _maxConcurrentController.text = p.maxConcurrent?.toString() ?? '';
-      _maxCostUsdController.text = p.maxCostUsd?.toString() ?? '';
+      _maxCostUsdController.text = agentSupportsMaxCostUsd(_agent)
+          ? (p.maxCostUsd?.toString() ?? '')
+          : '';
       _maxTurnsController.text = p.maxTurns?.toString() ?? '';
       for (final entry in p.env.entries) {
         final isMasked = entry.value == kProfileEnvMask;
@@ -592,6 +598,22 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   String? get _effectiveSandboxPolicy =>
       _agent == 'codex' ? _sandboxPolicy : null;
 
+  bool get _supportsMaxCostUsd => agentSupportsMaxCostUsd(_agent);
+
+  String? get _effectiveMaxCostUsdText =>
+      _supportsMaxCostUsd ? _maxCostUsdController.text : null;
+
+  double? get _legacyUnsupportedMaxCostUsd {
+    final initial = widget.initialProfile;
+    if (initial == null ||
+        initial.maxCostUsd == null ||
+        _supportsMaxCostUsd ||
+        agentSupportsMaxCostUsd(initial.agent)) {
+      return null;
+    }
+    return initial.maxCostUsd;
+  }
+
   Map<String, String> _parsedEnvMap() {
     final map = <String, String>{};
     for (final row in _envRows) {
@@ -646,7 +668,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       capabilities: _parsedCapabilities(),
       bin: _binController.text.trim(),
       maxConcurrent: _maxConcurrentController.text.trim(),
-      maxCostUsd: _maxCostUsdController.text.trim(),
+      maxCostUsd: _supportsMaxCostUsd ? _maxCostUsdController.text.trim() : '',
       maxTurns: _maxTurnsController.text.trim(),
       env: _parsedEnvMap(),
       args: parseExecutorArgs(_argsController.text),
@@ -683,6 +705,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     _argsController.dispose();
     _maxConcurrentController.dispose();
     _maxCostUsdController.dispose();
+    _disabledMaxCostUsdController.dispose();
     _maxTurnsController.dispose();
     for (final row in _envRows) {
       row.dispose();
@@ -835,7 +858,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       permissionMode: permissionMode,
       sandboxPolicy: sandboxPolicy,
       maxConcurrentText: _maxConcurrentController.text,
-      maxCostUsdText: _maxCostUsdController.text,
+      maxCostUsdText: _effectiveMaxCostUsdText,
       maxTurnsText: _maxTurnsController.text,
       envEntries: envEntries,
       savedEnvKeys: savedEnvKeys,
@@ -855,7 +878,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final maxConcurrent = _maxConcurrentController.text.trim().isEmpty
         ? null
         : int.parse(_maxConcurrentController.text.trim());
-    final maxCostUsd = _maxCostUsdController.text.trim().isEmpty
+    final maxCostUsd =
+        !_supportsMaxCostUsd || _maxCostUsdController.text.trim().isEmpty
         ? null
         : double.parse(_maxCostUsdController.text.trim());
     final maxTurns = _maxTurnsController.text.trim().isEmpty
@@ -1213,19 +1237,23 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                     hint: '例如：2',
                     descriptionWidget: const Text('留空表示不限制'),
                   );
+                  final supportsMaxCostUsd = _supportsMaxCostUsd;
                   final maxCostUsdField = SaTextField(
                     key: const Key('shell.executors.maxCostUsdField'),
-                    controller: _maxCostUsdController,
+                    enabled: supportsMaxCostUsd,
+                    controller: supportsMaxCostUsd
+                        ? _maxCostUsdController
+                        : _disabledMaxCostUsdController,
                     onChanged: (_) => setState(() {}),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
                     labelWidget: const Text('单次费用上限 (USD)'),
-                    hint: '例如：5.00',
+                    hint: supportsMaxCostUsd ? '例如：5.00' : 'Codex 暂不支持',
                     descriptionWidget: Text(
-                      _agent == 'codex'
-                          ? '仅 Claude Code / pi 生效（Codex 不上报费用）'
-                          : '单次运行硬上限',
+                      supportsMaxCostUsd
+                          ? '单次运行硬上限'
+                          : 'Codex 不上报费用，请改用「最大轮次」控制上限',
                     ),
                   );
                   final maxTurnsField = SaTextField(
@@ -1264,6 +1292,54 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   );
                 },
               ),
+              if (_legacyUnsupportedMaxCostUsd != null) ...[
+                const SizedBox(height: 10),
+                Builder(
+                  builder: (context) {
+                    final tokens = context.visualTokens;
+                    final legacyAmount = formatBudgetUsd(
+                      _legacyUnsupportedMaxCostUsd!,
+                    );
+                    return Container(
+                      key: const Key('shell.executors.legacyMaxCostNotice'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.statusWarningSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        border: Border.all(color: tokens.statusWarningBorder),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Icon(
+                              LucideIcons.info,
+                              size: 15,
+                              color: tokens.statusWarning,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '该配置包含历史费用上限（\$$legacyAmount），保存后将自动清除此未生效项。',
+                              style: theme.typography.body.xs.copyWith(
+                                color: tokens.statusWarning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
             ],
           ),
         ),

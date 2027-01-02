@@ -4,6 +4,8 @@ import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executor_card.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executor_editor_card.dart';
@@ -128,6 +130,17 @@ void main() {
       expect(validate(maxTurns: '0'), isNotNull);
       expect(validate(maxTurns: '-10'), isNotNull);
       expect(validate(maxTurns: '2.5'), isNotNull);
+    });
+
+    test('gates maxCostUsd validation by agent capability', () {
+      expect(agentSupportsMaxCostUsd('claude_code'), isTrue);
+      expect(agentSupportsMaxCostUsd('pi'), isTrue);
+      expect(agentSupportsMaxCostUsd('codex'), isFalse);
+
+      expect(validate(agent: 'claude_code', maxCostUsd: '5.0'), isNull);
+      expect(validate(agent: 'pi', maxCostUsd: '3.25'), isNull);
+      expect(validate(agent: 'codex', maxCostUsd: ''), isNull);
+      expect(validate(agent: 'codex', maxCostUsd: '5.0'), isNotNull);
     });
 
     test(
@@ -408,8 +421,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Codex shows cost cap hint and collapsed Advanced Settings header shows env count.
-        expect(find.text('仅 Claude Code / pi 生效（Codex 不上报费用）'), findsOneWidget);
+        // Codex disables cost cap field, points to maxTurns, and shows env count in header.
+        final costField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+        );
+        expect(costField.enabled, isFalse);
+        expect(costField.hint, 'Codex 暂不支持');
+        expect(find.text('Codex 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
         expect(find.textContaining('环境变量（1 项）'), findsOneWidget);
 
         // Expand Advanced Settings.
@@ -439,6 +457,152 @@ void main() {
 
         expect(savedProfile, isNotNull);
         expect(savedProfile!.env, {'OPENAI_API_KEY': 'sk-fresh-secret'});
+      },
+    );
+
+    testWidgets(
+      'disables maxCostUsd on codex, preserves draft when switching agents, and omits maxCostUsd on codex save',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        FleetProfileView? savedProfile;
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            ExecutorEditorCard(
+              gov: const GovernanceState(),
+              onCancel: () {},
+              onSave: (profile, _) => savedProfile = profile,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Start on Claude Code and enter draft maxCostUsd.
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.idField')),
+          'agent-switch-test',
+        );
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+          '6.25',
+        );
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.maxTurnsField')),
+          '30',
+        );
+        await tester.pumpAndSettle();
+
+        // Switch to Codex -> field disables, shows placeholder & helper copy.
+        await tester.tap(find.byKey(const Key('shell.executors.agentSelect')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Codex CLI').last);
+        await tester.pumpAndSettle();
+
+        final codexCostField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+        );
+        expect(codexCostField.enabled, isFalse);
+        expect(codexCostField.hint, 'Codex 暂不支持');
+        expect(find.text('Codex 不上报费用，请改用「最大轮次」控制上限'), findsOneWidget);
+
+        // Switch back to Claude Code -> field re-enables with draft intact.
+        await tester.tap(find.byKey(const Key('shell.executors.agentSelect')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Claude Code').last);
+        await tester.pumpAndSettle();
+
+        final restoredCostField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+        );
+        expect(restoredCostField.enabled, isTrue);
+        expect(restoredCostField.controller?.text, '6.25');
+
+        // Switch to Pi -> field remains enabled with draft intact.
+        await tester.tap(find.byKey(const Key('shell.executors.agentSelect')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('pi Agent').last);
+        await tester.pumpAndSettle();
+
+        final piCostField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+        );
+        expect(piCostField.enabled, isTrue);
+        expect(piCostField.controller?.text, '6.25');
+
+        // Switch back to Codex and save -> maxCostUsd must be omitted (null).
+        await tester.tap(find.byKey(const Key('shell.executors.agentSelect')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Codex CLI').last);
+        await tester.pumpAndSettle();
+
+        final saveButton = find.byKey(const Key('shell.executors.saveButton'));
+        await tester.ensureVisible(saveButton);
+        await tester.tap(saveButton);
+        await tester.pumpAndSettle();
+
+        expect(savedProfile, isNotNull);
+        expect(savedProfile!.agent, 'codex');
+        expect(savedProfile!.maxCostUsd, isNull);
+        expect(savedProfile!.maxTurns, 30);
+      },
+    );
+
+    testWidgets(
+      'shows legacy amber notice when editing codex profile with saved maxCostUsd and clears it on save',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        FleetProfileView? savedProfile;
+        const legacyCodex = FleetProfileView(
+          id: 'codex-legacy',
+          agent: 'codex',
+          providerName: 'openai',
+          providerKind: 'approved_saas',
+          satisfies: ['coder.high'],
+          capabilities: ['tools:write'],
+          maxCostUsd: 5.0,
+          maxTurns: 40,
+        );
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            ExecutorEditorCard(
+              gov: const GovernanceState(profiles: [legacyCodex]),
+              initialProfile: legacyCodex,
+              onCancel: () {},
+              onSave: (profile, _) => savedProfile = profile,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final costField = tester.widget<SaTextField>(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+        );
+        expect(costField.enabled, isFalse);
+
+        final noticeFinder = find.byKey(
+          const Key('shell.executors.legacyMaxCostNotice'),
+        );
+        expect(noticeFinder, findsOneWidget);
+        expect(find.text('该配置包含历史费用上限（\$5.00），保存后将自动清除此未生效项。'), findsOneWidget);
+
+        final saveButton = find.byKey(const Key('shell.executors.saveButton'));
+        await tester.ensureVisible(saveButton);
+        await tester.tap(saveButton);
+        await tester.pumpAndSettle();
+
+        expect(savedProfile, isNotNull);
+        expect(savedProfile!.agent, 'codex');
+        expect(savedProfile!.maxCostUsd, isNull);
+        expect(savedProfile!.maxTurns, 40);
       },
     );
   });
@@ -512,5 +676,81 @@ void main() {
 
       expect(find.text('费用上限：\$0.001'), findsOneWidget);
     });
+
+    testWidgets(
+      'renders amber unenforced warning chip for legacy codex maxCostUsd and neutral chip for pi',
+      (tester) async {
+        const legacyCodex = FleetProfileView(
+          id: 'codex-main',
+          agent: 'codex',
+          providerName: 'openai',
+          providerKind: 'approved_saas',
+          model: 'gpt-5.2-codex',
+          sandboxPolicy: 'workspace-write',
+          satisfies: ['coder.high'],
+          maxCostUsd: 5.0,
+          maxTurns: 40,
+        );
+        const piProfile = FleetProfileView(
+          id: 'pi-main',
+          agent: 'pi',
+          providerName: 'corp-llm',
+          providerKind: 'private',
+          satisfies: ['coder.high'],
+          maxCostUsd: 3.5,
+        );
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ExecutorCard(
+                  profile: legacyCodex,
+                  isAdmin: true,
+                  onEdit: () {},
+                  onDelete: () {},
+                ),
+                const SizedBox(height: 12),
+                ExecutorCard(
+                  profile: piProfile,
+                  isAdmin: true,
+                  onEdit: () {},
+                  onDelete: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Codex legacy cap renders as amber warning chip with explicit unenforced copy.
+        final warningChipFinder = find.byKey(
+          const Key('shell.executors.legacyBudgetChip.codex-main'),
+        );
+        expect(warningChipFinder, findsOneWidget);
+        expect(find.text('费用上限：\$5.00（Codex 未生效）'), findsOneWidget);
+        expect(
+          find.byKey(
+            const Key('shell.executors.legacyBudgetWarning.codex-main'),
+          ),
+          findsOneWidget,
+        );
+        final warningContainer = tester.widget<Container>(warningChipFinder);
+        final decoration = warningContainer.decoration! as BoxDecoration;
+        expect(decoration.color, AppVisualTokens.light.statusWarningSurface);
+        expect(
+          (decoration.border! as Border).top.color,
+          AppVisualTokens.light.statusWarningBorder,
+        );
+
+        // Pi cap renders as neutral active chip with no warning badge.
+        expect(find.text('费用上限：\$3.50'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.executors.legacyBudgetChip.pi-main')),
+          findsNothing,
+        );
+      },
+    );
   });
 }

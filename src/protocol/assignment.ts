@@ -506,8 +506,16 @@ export function parseMaxConcurrent(raw: unknown, label: string): number | undefi
   return raw
 }
 
-export function parseMaxCostUsd(raw: unknown, label: string): number | undefined {
+export function agentSupportsMaxCostUsd(agent: string): boolean {
+  const normalized = agent.trim()
+  return normalized === 'claude_code' || normalized === 'pi'
+}
+
+export function parseMaxCostUsd(raw: unknown, label: string, agent?: string): number | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined
+  if (agent && !agentSupportsMaxCostUsd(agent)) {
+    throw new Error(`${label} is only supported for claude_code and pi profiles`)
+  }
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
     throw new Error(`${label} must be a positive number`)
   }

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import {
+  agentSupportsMaxCostUsd,
   allowedEffortsForAgent,
   assertNoBudgetArgConflicts,
   assertNoPermissionArgConflicts,
@@ -116,6 +117,11 @@ function parseRunnerConfig(
       p.max_cost_usd ?? p.maxCostUsd,
       `${path}: profile ${p.id}: max_cost_usd`,
     )
+    if (maxCostUsd !== undefined && !agentSupportsMaxCostUsd(p.agent)) {
+      console.warn(
+        `warning: ${path}: profile ${p.id}: max_cost_usd (${maxCostUsd}) is not enforced for ${p.agent} profiles; remove max_cost_usd and use max_turns instead`,
+      )
+    }
     const maxTurns = parseMaxTurns(p.max_turns ?? p.maxTurns, `${path}: profile ${p.id}: max_turns`)
     const env = parseProfileEnv(p.env, `${path}: profile ${p.id}: env`)
     assertNoBudgetArgConflicts({

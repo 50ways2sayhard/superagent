@@ -471,6 +471,23 @@ bool isDangerousPermissionMode(String? mode) => mode == 'bypassPermissions';
 
 bool isDangerousSandboxPolicy(String? policy) => policy == 'danger-full-access';
 
+/// Whether the given executor [agent] reports USD cost and enforces `maxCostUsd`.
+bool agentSupportsMaxCostUsd(String agent) {
+  final normalized = agent.trim();
+  return normalized == 'claude_code' || normalized == 'pi';
+}
+
+/// Formats a USD budget cap with at least 2 decimal places while preserving
+/// significant sub-cent precision (e.g. `5.0 -> 5.00`, `0.001 -> 0.001`).
+String formatBudgetUsd(double value) {
+  final fixed2 = value.toStringAsFixed(2);
+  if (value >= 0.01 && (double.parse(fixed2) - value).abs() < 1e-9) {
+    return fixed2;
+  }
+  final raw = value.toStringAsFixed(6).replaceFirst(RegExp(r'0+$'), '');
+  return raw.endsWith('.') ? '${raw}00' : raw;
+}
+
 /// Formats millisecond duration concisely in Chinese (`1.2 秒`, `3 分 12 秒`).
 String formatDurationHuman(int durationMs) {
   if (durationMs <= 0) return '0 秒';
