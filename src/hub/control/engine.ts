@@ -12,6 +12,7 @@ import { validateHooks } from '../../config/hooks.ts'
 import { validateLaunchConfig } from '../../config/launch.ts'
 import {
   isLoopbackUrl,
+  previewCommandSignature,
   type LaunchConfigFile,
   type PreviewInteractAction,
 } from '../../protocol/preview.ts'
@@ -1385,13 +1386,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const project =
           typeof p.project === 'string' && p.project.trim() ? p.project.trim() : undefined
         if (prop.action === 'save_config') {
-          const validated = validateLaunchConfig(p.config, workspaceRoot)
+          const validated = await validateLaunchConfig(p.config, workspaceRoot)
           if (!validated.ok) {
             return { ok: false, status: 400, code: 'INVALID_CONFIG', error: validated.error }
           }
-          const snapshot = await deps.preview.saveConfig(workspaceRoot, validated.config, {
-            approveCommands: true,
-          })
+          let snapshot: Awaited<ReturnType<typeof deps.preview.saveConfig>>
+          try {
+            snapshot = await deps.preview.saveConfig(workspaceRoot, validated.config, {
+              approveCommands: true,
+            })
+          } catch (err) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'INVALID_CONFIG',
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
           const firstServer = snapshot.servers[0]
           if (firstServer) {
             deps.uiActions?.dispatch({
@@ -1418,8 +1429,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         }
         if (prop.action === 'start') {
           const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
           const started = await deps.preview.startServer(workspaceRoot, serverName, {
             approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
           })
           if (!started.ok) {
             return {
@@ -1456,8 +1472,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         }
         if (prop.action === 'restart') {
           const serverName = String(p.server ?? '')
+          const expectedSignature =
+            typeof p.expectedSignature === 'string' && p.expectedSignature
+              ? p.expectedSignature
+              : undefined
           const restarted = await deps.preview.restartServer(workspaceRoot, serverName, {
             approve: true,
+            ...(expectedSignature ? { expectedSignature } : {}),
           })
           if (!restarted.ok) {
             return {
@@ -6056,7 +6077,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'save_config') {
         const adminAuth = authorize(triggerId, { requireAdmin: true })
         if (!adminAuth.ok) return { ...adminAuth }
-        const validated = validateLaunchConfig(args.config, workspaceRoot)
+        const validated = await validateLaunchConfig(args.config, workspaceRoot)
         if (!validated.ok) return { ok: false, error: validated.error }
         return createProposalResponse(adminAuth.caller, triggerId, {
           domain: 'preview',
@@ -6099,6 +6120,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: `Unknown server "${serverName}" in .superagent/launch.json`,
             }
           }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
           return createProposalResponse(adminAuth.caller, triggerId, {
             domain: 'preview',
             action: 'start',
@@ -6108,7 +6134,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               items: [
                 { field: 'server', after: targetServer.name },
                 { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
                 { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
               ],
               warnings: ['确认后 Hub 将拉起该本地开发服务进程并打开嵌入式预览'],
               before: null,
@@ -6116,17 +6145,21 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
                 workspaceRoot,
                 server: targetServer.name,
                 command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
                 url: targetServer.url,
+                env: Object.fromEntries(envEntries),
               },
             },
             payload: {
               workspaceRoot,
               ...(project ? { project } : {}),
               server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
             },
           })
         }
-        const started = await deps.preview.startServer(workspaceRoot, serverName, { approve: true })
+        const started = await deps.preview.startServer(workspaceRoot, serverName)
         if (!started.ok) return { ...started }
         deps.uiActions?.recordLink(triggerId, {
           kind: 'open_preview',
@@ -6169,6 +6202,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: `Unknown server "${serverName}" in .superagent/launch.json`,
             }
           }
+          const envEntries = Object.entries(targetServer.env ?? {}).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          )
+          const envSummary =
+            envEntries.length > 0 ? envEntries.map(([k, v]) => `${k}=${v}`).join(', ') : '(none)'
           return createProposalResponse(adminAuth.caller, triggerId, {
             domain: 'preview',
             action: 'restart',
@@ -6178,7 +6216,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               items: [
                 { field: 'server', after: targetServer.name },
                 { field: 'command', after: targetServer.command },
+                { field: 'cwd', after: targetServer.cwd },
+                { field: 'port', after: String(targetServer.port) },
                 { field: 'url', after: targetServer.url },
+                { field: 'env', after: envSummary },
               ],
               warnings: ['确认后 Hub 将重启该本地开发服务进程并打开嵌入式预览'],
               before: null,
@@ -6186,13 +6227,17 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
                 workspaceRoot,
                 server: targetServer.name,
                 command: targetServer.command,
+                cwd: targetServer.cwd,
+                port: targetServer.port,
                 url: targetServer.url,
+                env: Object.fromEntries(envEntries),
               },
             },
             payload: {
               workspaceRoot,
               ...(project ? { project } : {}),
               server: targetServer.name,
+              expectedSignature: previewCommandSignature(targetServer),
             },
           })
         }

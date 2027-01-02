@@ -112,11 +112,15 @@ export const previewRoutes: Record<string, RouteDef> = {
           'explicit user confirmation (confirmed: true) is required to write .superagent/launch.json',
         )
       }
-      const validated = validateLaunchConfig(b?.config, resolved.root)
+      const validated = await validateLaunchConfig(b?.config, resolved.root)
       if (!validated.ok) return fail(400, validated.error)
-      return d.preview.saveConfig(resolved.root, validated.config, {
-        approveCommands: b?.approveCommands !== false,
-      })
+      try {
+        return await d.preview.saveConfig(resolved.root, validated.config, {
+          approveCommands: b?.approveCommands !== false,
+        })
+      } catch (err) {
+        return fail(400, err instanceof Error ? err.message : String(err))
+      }
     },
   },
   'preview/auto-verify': {
@@ -128,7 +132,11 @@ export const previewRoutes: Record<string, RouteDef> = {
       if (typeof b?.enabled !== 'boolean') {
         return fail(400, 'enabled (boolean) is required')
       }
-      return d.preview.setAutoVerify(resolved.root, b.enabled)
+      try {
+        return await d.preview.setAutoVerify(resolved.root, b.enabled)
+      } catch (err) {
+        return fail(400, err instanceof Error ? err.message : String(err))
+      }
     },
   },
   'preview/start': {
@@ -148,7 +156,7 @@ export const previewRoutes: Record<string, RouteDef> = {
         )
       }
       const out = await d.preview.startServer(resolved.root, server, {
-        approve: b?.confirmed === true || alreadyApproved,
+        approve: b?.confirmed === true,
       })
       return out.ok ? out : fail(out.status, out.error, { code: out.code })
     },

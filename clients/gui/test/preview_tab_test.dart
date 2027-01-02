@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -75,7 +76,7 @@ Widget _wrapWithTheme({
         useMaterial3: true,
         extensions: [tokens],
       ),
-      builder: (context, widget) => FTheme(data: fTheme, child: widget!),
+      builder: (context, widget) => AppTheme(data: fTheme, child: widget!),
       home: Scaffold(body: child),
     ),
   );
@@ -790,7 +791,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final detectScroll = find.descendant(
-        of: find.byType(FDialog),
+        of: find.byType(SaDialog),
         matching: find.byType(SingleChildScrollView),
       );
       expect(detectScroll, findsWidgets);
@@ -798,7 +799,7 @@ void main() {
         detectScroll.first,
       );
       expect(outerDetectScroll.padding, const EdgeInsets.all(20));
-      final detectDialogRect = tester.getRect(find.byType(FDialog));
+      final detectDialogRect = tester.getRect(find.byType(SaDialog));
       expect(detectDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
@@ -825,7 +826,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final startScroll = find.descendant(
-        of: find.byType(FDialog),
+        of: find.byType(SaDialog),
         matching: find.byType(SingleChildScrollView),
       );
       expect(startScroll, findsOneWidget);
@@ -833,7 +834,7 @@ void main() {
         startScroll,
       );
       expect(startScrollWidget.padding, const EdgeInsets.all(20));
-      final startDialogRect = tester.getRect(find.byType(FDialog));
+      final startDialogRect = tester.getRect(find.byType(SaDialog));
       expect(startDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
@@ -1248,10 +1249,139 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
-      final autoVerifySwitch = tester.widget<FSwitch>(
+      final autoVerifySwitch = tester.widget<SaSwitch>(
         find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
       );
       expect(autoVerifySwitch.enabled, isFalse);
+    },
+  );
+
+  testWidgets(
+    'PreviewTab restart prompts for confirmation when unapproved or when Hub returns CONFIRMATION_REQUIRED after env change',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          servers: [
+            PreviewServerStateView(
+              name: 'web',
+              framework: 'vite',
+              command: 'npm run dev',
+              cwd: '.',
+              port: 3000,
+              url: 'http://localhost:3000',
+              env: {'API_URL': 'http://localhost:4000'},
+              status: 'running',
+              pid: 1234,
+              approved: false,
+            ),
+          ],
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-restart-confirm',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Known unapproved server: clicking Restart opens confirmation dialog showing env.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:4000'),
+        findsOneWidget,
+      );
+
+      // Cancelling does not call preview/restart.
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        transport.calls.where((c) => c.startsWith('preview/restart:')),
+        isEmpty,
+      );
+
+      // Confirming calls preview/restart with confirmed: true.
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+
+      // 2. Stale local state: GUI thinks server is approved, but launch.json env changed on disk.
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/web',
+        configPath: '/repo/web/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: true,
+        servers: [
+          PreviewServerStateView(
+            name: 'web',
+            framework: 'vite',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 3000,
+            url: 'http://localhost:3000',
+            env: {'API_URL': 'http://localhost:9999'},
+            status: 'running',
+            pid: 4243,
+            approved: false,
+          ),
+        ],
+      );
+
+      transport.calls.clear();
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.restart.web')));
+      await tester.pumpAndSettle();
+
+      // First call sent confirmed: false, received CONFIRMATION_REQUIRED, refreshed, and opened dialog with updated env.
+      expect(transport.calls, contains('preview/restart:web:false'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+      expect(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('API_URL=http://localhost:9999'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('preview.restartConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transport.calls, contains('preview/restart:web:true'));
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
     },
   );
 }

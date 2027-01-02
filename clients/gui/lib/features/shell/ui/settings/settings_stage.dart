@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -37,33 +39,35 @@ import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../governance/ui/stages/skills_stage.dart';
 import '../../../../core/widgets/app_divider.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 typedef _SettingsNavItem = ({NavSection section, IconData icon, String label});
 
 const List<_SettingsNavItem> _kWorkspaceSettingsItems = [
-  (section: NavSection.projects, icon: FLucideIcons.folderGit2, label: '项目管理'),
-  (section: NavSection.mainSession, icon: FLucideIcons.sparkles, label: '主会话'),
-  (section: NavSection.fleet, icon: FLucideIcons.users, label: '角色管理'),
+  (section: NavSection.projects, icon: LucideIcons.folderGit2, label: '项目管理'),
+  (section: NavSection.mainSession, icon: LucideIcons.sparkles, label: '主会话'),
+  (section: NavSection.fleet, icon: LucideIcons.users, label: '角色管理'),
 ];
 
 const List<_SettingsNavItem> _kExtensionsSettingsItems = [
-  (section: NavSection.executors, icon: FLucideIcons.cpu, label: '本机执行器'),
-  (section: NavSection.mcps, icon: FLucideIcons.globe, label: 'MCP 工具'),
-  (section: NavSection.plugins, icon: FLucideIcons.plug, label: '插件'),
-  (section: NavSection.skills, icon: FLucideIcons.bookOpen, label: '本地技能'),
+  (section: NavSection.executors, icon: LucideIcons.cpu, label: '本机执行器'),
+  (section: NavSection.mcps, icon: LucideIcons.globe, label: 'MCP 工具'),
+  (section: NavSection.plugins, icon: LucideIcons.plug, label: '插件'),
+  (section: NavSection.skills, icon: LucideIcons.bookOpen, label: '本地技能'),
   (
     section: NavSection.hooks,
-    icon: FLucideIcons.webhook,
+    icon: LucideIcons.webhook,
     label: lifecycleHooksLabel,
   ),
 ];
 
 const List<_SettingsNavItem> _kAppAndHubSettingsItems = [
-  (section: NavSection.appearance, icon: FLucideIcons.palette, label: '外观'),
-  (section: NavSection.notifications, icon: FLucideIcons.bell, label: '通知'),
-  (section: NavSection.general, icon: FLucideIcons.plug, label: '连接与账号'),
+  (section: NavSection.appearance, icon: LucideIcons.palette, label: '外观'),
+  (section: NavSection.notifications, icon: LucideIcons.bell, label: '通知'),
+  (section: NavSection.general, icon: LucideIcons.plug, label: '连接与账号'),
   (
     section: NavSection.hubService,
-    icon: FLucideIcons.serverCog,
+    icon: LucideIcons.serverCog,
     label: '本机服务与策略',
   ),
 ];
@@ -191,7 +195,9 @@ class SettingsStage extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: guardCtx.visualTokens.sidebar,
                     border: Border(
-                      bottom: BorderSide(color: guardCtx.visualTokens.hairline),
+                      bottom: BorderSide(
+                        color: guardCtx.saTokens.outlineVariant,
+                      ),
                     ),
                   ),
                   child: SingleChildScrollView(
@@ -246,7 +252,7 @@ class SettingsStage extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: guardCtx.visualTokens.sidebar,
                   border: BorderDirectional(
-                    end: BorderSide(color: guardCtx.visualTokens.hairline),
+                    end: BorderSide(color: guardCtx.saTokens.outlineVariant),
                   ),
                 ),
                 child: ListView(
@@ -313,6 +319,7 @@ class _SettingsNavGroupLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final sa = context.saTokens;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Text(
@@ -320,7 +327,7 @@ class _SettingsNavGroupLabel extends StatelessWidget {
         style: theme.typography.body.xs.copyWith(
           fontSize: 11.5,
           fontWeight: FontWeight.w500,
-          color: context.visualTokens.textTertiary,
+          color: sa.onSurfaceVariant,
         ),
       ),
     );
@@ -346,10 +353,10 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final selected = widget.selected;
     final item = widget.item;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusMd);
+    final radius = BorderRadius.circular(SaTokens.radiusDefault);
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: FocusableInteractiveControl(
@@ -359,26 +366,23 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
         semanticLabel: item.label,
         borderRadius: radius,
         builder: (context, hovered, focused) {
-          // The resting fill is the nav column's own sidebar surface rather
-          // than `Colors.transparent`: lerping from transparent black towards
-          // the hover tone drags the RGB channels through a darker midpoint, so
-          // the row flashed darker than its hover fill before settling.
-          final filled = selected
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : tokens.sidebar;
-          return AnimatedContainer(
-            duration: FocusableInteractiveControl.transitionDuration(context),
-            constraints: const BoxConstraints(minHeight: 36),
+          return SaAnimatedSurface(
+            baseColor: context.visualTokens.sidebar,
+            color: selected
+                ? sa.surfaceContainer
+                : hovered
+                ? sa.hoverOverlay
+                : null,
+            borderWidth: 0,
+            borderRadius: radius,
+            constraints: const BoxConstraints(minHeight: 34),
             padding: const EdgeInsetsDirectional.fromSTEB(9, 6, 10, 6),
-            decoration: BoxDecoration(color: filled, borderRadius: radius),
             child: Row(
               children: [
                 Icon(
                   item.icon,
-                  size: 18,
-                  color: selected ? tokens.textPrimary : tokens.textSecondary,
+                  size: 16,
+                  color: selected ? sa.onSurface : sa.onSurfaceVariant,
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -388,10 +392,9 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.sm.copyWith(
+                      fontSize: 13.5,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected
-                          ? tokens.textPrimary
-                          : tokens.textSecondary,
+                      color: selected ? sa.onSurface : sa.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -466,9 +469,12 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
     return StageScrollBody(
       scrollKey: const Key('shell.appearanceSettingsStage'),
       controller: widget.scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('外观主题'),
+        const _SettingsSectionHeader(
+          '外观主题',
+          description: '统一的双模式设计令牌与代码/终端等宽字体配置。',
+        ),
         // Row 1: theme mode selector.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -505,13 +511,13 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                 SegmentedPillItem<String>(
                   value: 'light',
                   label: '浅色',
-                  icon: FLucideIcons.sun,
+                  icon: LucideIcons.sun,
                   key: Key('shell.theme.light'),
                 ),
                 SegmentedPillItem<String>(
                   value: 'dark',
                   label: '深色',
-                  icon: FLucideIcons.moon,
+                  icon: LucideIcons.moon,
                   key: Key('shell.theme.dark'),
                 ),
               ],
@@ -552,42 +558,36 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
               const SizedBox(height: 12),
               Semantics(
                 label: '等宽字体',
-                child: FSelect<String>.searchBuilder(
+                child: SaSelect<String>(
                   key: const Key('shell.settings.monoFontSelect'),
-                  hint: '选择系统等宽字体',
+                  semanticLabel: '等宽字体',
+                  placeholder: '选择系统等宽字体',
+                  searchable: true,
+                  searchHint: '搜索字体…',
+                  value: layout.monoFontFamily ?? '',
                   format: (v) => v.isEmpty ? '跟随系统默认' : v,
-                  filter: (query) => _fontOptions.where(
-                    (f) =>
-                        query.isEmpty ||
-                        f.toLowerCase().contains(query.toLowerCase()) ||
-                        (f.isEmpty && '跟随系统默认'.contains(query)),
-                  ),
-                  contentBuilder: (selectContext, query, values) => [
-                    for (final v in values)
-                      FSelectItem<String>(
-                        title: Text(
-                          v.isEmpty ? '跟随系统默认' : v,
-                          style: v.isEmpty
+                  options: [
+                    for (final f in _fontOptions)
+                      SaSelectOption<String>(
+                        value: f,
+                        label: f.isEmpty ? '跟随系统默认' : f,
+                        labelWidget: Text(
+                          f.isEmpty ? '跟随系统默认' : f,
+                          style: f.isEmpty
                               ? null
                               : TextStyle(
-                                  fontFamily: v,
+                                  fontFamily: f,
                                   fontFamilyFallback:
                                       systemCjkFontFamilyFallback,
                                 ),
                         ),
-                        value: v,
                       ),
                   ],
-                  control: FSelectControl.lifted(
-                    value: layout.monoFontFamily ?? '',
-                    onChange: (v) {
-                      if (v != null) {
-                        context.read<ShellLayoutCubit>().setMonoFontFamily(
-                          v.isEmpty ? null : v,
-                        );
-                      }
-                    },
-                  ),
+                  onChanged: (v) {
+                    context.read<ShellLayoutCubit>().setMonoFontFamily(
+                      v.isEmpty ? null : v,
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 12),
@@ -604,14 +604,14 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   AppIconButton(
                     key: const Key('shell.settings.monoFontSizeDecrease'),
                     semanticLabel: '减小等宽字体字号',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: layout.monoFontSize > minMonoFontSize
                         ? () => context
                               .read<ShellLayoutCubit>()
                               .setMonoFontSize(layout.monoFontSize - 1)
                         : null,
-                    child: const Icon(FLucideIcons.minus, size: 13),
+                    child: const Icon(LucideIcons.minus, size: 13),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -625,22 +625,22 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   AppIconButton(
                     key: const Key('shell.settings.monoFontSizeIncrease'),
                     semanticLabel: '增大等宽字体字号',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: layout.monoFontSize < maxMonoFontSize
                         ? () => context
                               .read<ShellLayoutCubit>()
                               .setMonoFontSize(layout.monoFontSize + 1)
                         : null,
-                    child: const Icon(FLucideIcons.plus, size: 13),
+                    child: const Icon(LucideIcons.plus, size: 13),
                   ),
                   const SizedBox(width: 8),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.settings.monoFontResetButton'),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () =>
+                    onPressed: () =>
                         context.read<ShellLayoutCubit>().resetMonoFont(),
                     child: const Text('重置'),
                   ),
@@ -655,9 +655,9 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: context.visualTokens.codeBg,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                  border: Border.all(color: context.visualTokens.hairline),
+                  color: context.saTokens.codeBg,
+                  borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+                  border: Border.all(color: context.saTokens.outlineVariant),
                 ),
                 child: Text(
                   'const ok = "中文对齐 0O1lI -> =>";',
@@ -676,14 +676,15 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
         // Row 3: conversation minimap toggle.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.settings.minimapSwitch'),
-            label: const Text('对话索引 Minimap'),
-            description: const Text('在对话区右侧显示精简消息定位条，方便长会话快速跳转。'),
+            labelWidget: const Text('对话索引 Minimap'),
+            descriptionWidget: const Text('在对话区右侧显示精简消息定位条，方便长会话快速跳转。'),
             value: layout.conversationMinimapEnabled,
-            onChange: (v) => context
-                .read<ShellLayoutCubit>()
-                .setConversationMinimapEnabled(v),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ShellLayoutCubit>().setConversationMinimapEnabled(v);
+            },
           ),
         ),
       ],
@@ -900,29 +901,12 @@ class _NotificationsSettingsStageState
     return StageScrollBody(
       scrollKey: const Key('shell.notificationsSettingsStage'),
       controller: widget.scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        SemanticHeading(
-          level: 2,
-          child: Text(
-            '通知',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: tokens.textPrimary,
-            ),
-          ),
+        const _SettingsSectionHeader(
+          '通知',
+          description: '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
         ),
-        const SizedBox(height: 6),
-        Text(
-          '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 12.5,
-            color: tokens.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 12),
-        const AppDivider(),
         // Row 1: Notification permission status + action.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -997,12 +981,12 @@ class _NotificationsSettingsStageState
                 ),
               ),
               const SizedBox(width: 16),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.settings.notificationPermissionAction'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: isSupported ? _handlePermissionAction : null,
+                onPressed: isSupported ? _handlePermissionAction : null,
                 child: Text(actionLabel),
               ),
             ],
@@ -1041,11 +1025,11 @@ class _NotificationsSettingsStageState
                 ),
               ),
               const SizedBox(width: 16),
-              FSwitch(
+              SaSwitch(
                 key: const Key('shell.settings.osNotificationsSwitch'),
-                semanticsLabel: '后台时发送桌面通知',
+                semanticLabel: '后台时发送桌面通知',
                 value: layout.osNotificationsEnabled,
-                onChange: (enabled) => context
+                onChanged: (enabled) => context
                     .read<ShellLayoutCubit>()
                     .setOsNotificationsEnabled(enabled),
               ),
@@ -1084,11 +1068,11 @@ class _NotificationsSettingsStageState
                   ),
                 ),
                 const SizedBox(width: 16),
-                FSwitch(
+                SaSwitch(
                   key: const Key('shell.settings.dockBadgeSwitch'),
-                  semanticsLabel: '程序坞图标角标计数',
+                  semanticLabel: '程序坞图标角标计数',
                   value: layout.dockBadgeEnabled,
-                  onChange: (enabled) => context
+                  onChanged: (enabled) => context
                       .read<ShellLayoutCubit>()
                       .setDockBadgeEnabled(enabled),
                 ),
@@ -1126,11 +1110,11 @@ class _NotificationsSettingsStageState
               ],
             ),
             controlBuilder: (context, stacked) {
-              final button = FButton(
+              final button = SaButton.custom(
                 key: const Key('shell.settings.sendTestNotificationButton'),
-                size: FButtonSizeVariant.sm,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: isSupported && !_sendingTest
+                onPressed: isSupported && !_sendingTest
                     ? _handleSendTestNotification
                     : null,
                 child: const Text('发送测试通知'),
@@ -1168,9 +1152,12 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
     return StageScrollBody(
       scrollKey: const Key('shell.generalSettingsStage'),
       controller: scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('账号与 Hub 连接'),
+        const _SettingsSectionHeader(
+          '账号与 Hub 连接',
+          description: '当前控制面身份、连接状态与会话操作。',
+        ),
         // Row 1: account + hub status.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1208,16 +1195,16 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                           ),
                         ),
                         if (conn.user != null)
-                          FBadge(
+                          SaBadge.custom(
                             variant: isAdmin
-                                ? FBadgeVariant.secondary
-                                : FBadgeVariant.outline,
+                                ? SaBadgeVariant.neutral
+                                : SaBadgeVariant.outline,
                             child: Text(isAdmin ? '管理员' : '成员'),
                           ),
                         if (conn.localHubSupported)
-                          FBadge(
+                          SaBadge.custom(
                             key: const Key('shell.settings.modeBadge'),
-                            variant: FBadgeVariant.outline,
+                            variant: SaBadgeVariant.outline,
                             child: Text(
                               conn.isLocalMode
                                   ? (conn.localOwnership ==
@@ -1253,13 +1240,13 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (isAdmin && !conn.isPaused)
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.pauseToggleButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.sm,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.pause, size: 14),
-                  onPress: () async {
+                  leading: const Icon(LucideIcons.pause, size: 14),
+                  onPressed: () async {
                     final bloc = context.read<ConnectionBloc>();
                     final confirmed = await showConfirmActionDialog(
                       context,
@@ -1280,24 +1267,24 @@ class _AccountConnectionSettingsStage extends StatelessWidget {
                     color: theme.colors.mutedForeground,
                   ),
                 ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.switchHubButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.arrowLeftRight, size: 14),
-                onPress: () => context.read<ConnectionBloc>().add(
+                leading: const Icon(LucideIcons.arrowLeftRight, size: 14),
+                onPressed: () => context.read<ConnectionBloc>().add(
                   const ConnectionSwitchRequested(),
                 ),
                 child: const Text('切换服务'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.disconnectButton'),
-                variant: FButtonVariant.destructive,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.destructive,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.logOut, size: 14),
-                onPress: () async {
+                leading: const Icon(LucideIcons.logOut, size: 14),
+                onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   final confirmed = await showConfirmActionDialog(
                     context,
@@ -1485,9 +1472,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     return StageScrollBody(
       scrollKey: const Key('shell.hubServiceSettingsStage'),
       controller: scrollController,
-      maxWidth: 680,
+      maxWidth: 760,
       children: [
-        const _SettingsSectionHeader('工作台与归档策略'),
+        const _SettingsSectionHeader(
+          '工作台与归档策略',
+          description: '单节点 v0.6 控制面归档策略、对话变更确认与本机服务管理。',
+        ),
         if (_hubSettingsError != null && !_loadedHubSettings)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1548,33 +1538,37 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '已结束工单自动归档周期',
-                      child: FSelect<int>(
+                      child: SaSelect<int>(
                         key: const Key('shell.settings.autoArchiveSelect'),
-                        hint: '选择归档周期',
-                        items: {
-                          ..._autoArchiveOptions,
-                          if (!_autoArchiveOptions.containsValue(
-                            _autoArchiveDays,
-                          ))
-                            '$_autoArchiveDays 天后归档': _autoArchiveDays,
+                        placeholder: '选择归档周期',
+                        options: [
+                          for (final entry in ({
+                            ..._autoArchiveOptions,
+                            if (!_autoArchiveOptions.containsValue(
+                              _autoArchiveDays,
+                            ))
+                              '$_autoArchiveDays 天后归档': _autoArchiveDays,
+                          }).entries)
+                            SaSelectOption<int>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _autoArchiveDays,
+                        onChangedNullable: (v) {
+                          if (!_savingAutoArchive &&
+                              v != null &&
+                              v != _autoArchiveDays) {
+                            _saveAutoArchiveDays(v);
+                          }
                         },
-                        control: FSelectControl.lifted(
-                          value: _autoArchiveDays,
-                          onChange: (v) {
-                            if (!_savingAutoArchive &&
-                                v != null &&
-                                v != _autoArchiveDays) {
-                              _saveAutoArchiveDays(v);
-                            }
-                          },
-                        ),
                       ),
                     ),
                   );
                 }
-                final badge = FBadge(
+                final badge = SaBadge.custom(
                   key: const Key('shell.settings.autoArchiveBadge'),
-                  variant: FBadgeVariant.outline,
+                  variant: SaBadgeVariant.outline,
                   child: Text(
                     _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
                   ),
@@ -1623,27 +1617,31 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     width: stacked ? double.infinity : 180,
                     child: Semantics(
                       label: '对话配置变更确认模式',
-                      child: FSelect<String>(
+                      child: SaSelect<String>(
                         key: const Key('shell.settings.confirmModeSelect'),
-                        hint: '选择确认模式',
-                        items: _confirmModeOptions,
-                        control: FSelectControl.lifted(
-                          value: _controlConfirmMode,
-                          onChange: (v) {
-                            if (!_savingConfirmMode &&
-                                v != null &&
-                                v != _controlConfirmMode) {
-                              _saveConfirmMode(v);
-                            }
-                          },
-                        ),
+                        placeholder: '选择确认模式',
+                        options: [
+                          for (final entry in (_confirmModeOptions).entries)
+                            SaSelectOption<String>(
+                              value: entry.value,
+                              label: entry.key,
+                            ),
+                        ],
+                        value: _controlConfirmMode,
+                        onChangedNullable: (v) {
+                          if (!_savingConfirmMode &&
+                              v != null &&
+                              v != _controlConfirmMode) {
+                            _saveConfirmMode(v);
+                          }
+                        },
                       ),
                     ),
                   );
                 }
-                final badge = FBadge(
+                final badge = SaBadge.custom(
                   key: const Key('shell.settings.confirmModeBadge'),
-                  variant: FBadgeVariant.outline,
+                  variant: SaBadgeVariant.outline,
                   child: Text(
                     _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
                   ),
@@ -1731,12 +1729,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
               ? _ResponsiveSettingRow(
                   label: statusLabel,
                   controlBuilder: (context, stacked) {
-                    final button = FButton(
+                    final button = SaButton.custom(
                       key: const Key('shell.localHub.openLogButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => context
+                      onPressed: () => context
                           .read<ConnectionBloc>()
                           .revealLocalPath(logFile),
                       child: const Text('查看日志'),
@@ -1761,13 +1759,13 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.localHub.restartButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                onPress: () async {
+                leading: const Icon(LucideIcons.refreshCw, size: 14),
+                onPressed: () async {
                   final bloc = context.read<ConnectionBloc>();
                   if (!running) {
                     bloc.add(const LocalHubRestartRequested());
@@ -1786,13 +1784,13 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 },
                 child: Text(running ? '重启本机服务' : '启动本机服务'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.localHub.stopButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.sm,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.square, size: 14),
-                onPress: (!running || isExternal)
+                leading: const Icon(LucideIcons.square, size: 14),
+                onPressed: (!running || isExternal)
                     ? null
                     : () async {
                         final bloc = context.read<ConnectionBloc>();
@@ -1823,32 +1821,40 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
         // Row 3: auto-start on launch.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.localHub.autoStartSwitch'),
-            label: const Text('启动客户端时自动启动本机服务'),
-            description: const Text('上次使用本机模式时，打开客户端自动检测并拉起本机 Hub。'),
+            labelWidget: const Text('启动客户端时自动启动本机服务'),
+            descriptionWidget: const Text('上次使用本机模式时，打开客户端自动检测并拉起本机 Hub。'),
             value: prefs.autoStartOnLaunch,
-            onChange: (v) => context.read<ConnectionBloc>().add(
-              LocalHubPreferencesUpdated(prefs.copyWith(autoStartOnLaunch: v)),
-            ),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ConnectionBloc>().add(
+                LocalHubPreferencesUpdated(
+                  prefs.copyWith(autoStartOnLaunch: v),
+                ),
+              );
+            },
           ),
         ),
         const AppDivider(),
         // Row 4: stop-on-quit.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          child: FCheckbox(
+          child: SaCheckbox(
             key: const Key('shell.localHub.stopOnQuitSwitch'),
-            label: const Text('退出客户端时停止由客户端启动的本机服务'),
-            description: const Text(
+            labelWidget: const Text('退出客户端时停止由客户端启动的本机服务'),
+            descriptionWidget: const Text(
               '默认关闭：关闭窗口后本机 Hub 继续后台运行，不打断正在执行的异步 Agent 任务。',
             ),
             value: prefs.stopManagedHubOnQuit,
-            onChange: (v) => context.read<ConnectionBloc>().add(
-              LocalHubPreferencesUpdated(
-                prefs.copyWith(stopManagedHubOnQuit: v),
-              ),
-            ),
+            onChanged: (raw) {
+              final v = raw ?? false;
+              context.read<ConnectionBloc>().add(
+                LocalHubPreferencesUpdated(
+                  prefs.copyWith(stopManagedHubOnQuit: v),
+                ),
+              );
+            },
           ),
         ),
         const AppDivider(),
@@ -1860,12 +1866,12 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
             children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('shell.localHub.advancedToggle'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
+                  onPressed: () =>
                       setState(() => _showAdvancedLocal = !_showAdvancedLocal),
                   child: Text(_showAdvancedLocal ? '收起高级路径设置' : '高级路径设置'),
                 ),
@@ -1878,22 +1884,20 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: FTextField(
+                        child: SaTextField(
                           key: const Key('shell.localHub.customExeField'),
-                          control: FTextFieldControl.managed(
-                            controller: _customExeController,
-                          ),
-                          label: const Text('自定义 CLI 或仓库路径（留空则自动探测）'),
+                          controller: _customExeController,
+                          labelWidget: const Text('自定义 CLI 或仓库路径（留空则自动探测）'),
                           hint: '例如：/opt/homebrew/bin/superagent 或源码根目录',
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.localHub.saveCustomExeButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () {
+                        onPressed: () {
                           context.read<ConnectionBloc>().add(
                             LocalHubPreferencesUpdated(
                               prefs.copyWith(
@@ -1919,15 +1923,17 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
   }
 }
 
-/// Frameless section header (DESIGN.md ChatGPT-style settings): 16px w600
-/// title with a crisp 1px hairline divider underneath.
+/// Frameless section header aligned with `.settings-section-head`: 24px w600
+/// title, optional muted subtitle, and a crisp 1px `outlineVariant` hairline.
 class _SettingsSectionHeader extends StatelessWidget {
   final String title;
+  final String? description;
 
-  const _SettingsSectionHeader(this.title);
+  const _SettingsSectionHeader(this.title, {this.description});
 
   @override
   Widget build(BuildContext context) {
+    final sa = context.saTokens;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1936,14 +1942,27 @@ class _SettingsSectionHeader extends StatelessWidget {
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 24,
               fontWeight: FontWeight.w600,
-              color: context.visualTokens.textPrimary,
+              height: 1.25,
+              letterSpacing: -0.36,
+              color: sa.onSurface,
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        const AppDivider(),
+        if (description != null && description!.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            description!,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: sa.onSurfaceVariant,
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Divider(height: 1, thickness: 1, color: sa.outlineVariant),
       ],
     );
   }
@@ -1972,34 +1991,31 @@ class _CompactNavPill extends StatefulWidget {
 class _CompactNavPillState extends State<_CompactNavPill> {
   @override
   Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
+    final sa = context.saTokens;
     final selected = widget.selected;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    final radius = BorderRadius.circular(SaTokens.radiusSm);
     return FocusableInteractiveControl(
       onTap: widget.onTap,
       selected: selected,
       semanticLabel: widget.label,
       borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
+      builder: (context, hovered, focused) => SaAnimatedSurface(
+        baseColor: context.visualTokens.sidebar,
+        color: selected
+            ? sa.surfaceContainer
+            : hovered
+            ? sa.hoverOverlay
+            : null,
+        borderWidth: 0,
+        borderRadius: radius,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          // Rest on the host bar's own `tokens.sidebar` fill; see
-          // `_SettingsNavRow` for why `Colors.transparent` flashes darker.
-          color: selected
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : tokens.sidebar,
-          borderRadius: radius,
-        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               widget.icon,
               size: 14,
-              color: selected ? tokens.textPrimary : tokens.textSecondary,
+              color: selected ? sa.onSurface : sa.onSurfaceVariant,
             ),
             const SizedBox(width: 5),
             Text(
@@ -2007,7 +2023,7 @@ class _CompactNavPillState extends State<_CompactNavPill> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? tokens.textPrimary : tokens.textSecondary,
+                color: selected ? sa.onSurface : sa.onSurfaceVariant,
               ),
             ),
           ],

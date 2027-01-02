@@ -713,6 +713,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   });
   Future<PreviewLogsResultView> previewLogs({
     String? project,
@@ -3556,10 +3557,12 @@ class SuperAgentClient implements SuperAgentTransport {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) async {
     final data = await call('preview/restart', {
       ..._previewWorkspaceArgs(project: project, path: path),
       'server': server,
+      'confirmed': confirmed,
     });
     return WorkspacePreviewStateView.fromJson(data);
   }

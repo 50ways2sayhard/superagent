@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -99,7 +99,7 @@ Widget _wrapThemed({required Widget child, bool dark = false}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       extensions: [dark ? AppVisualTokens.dark : AppVisualTokens.light],
     ),
-    builder: (context, content) => FTheme(
+    builder: (context, content) => AppTheme(
       data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: ActionToastHost(child: content!),
     ),

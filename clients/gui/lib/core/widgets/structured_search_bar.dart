@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/theme/app_theme.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../search/structured_search_query.dart';
 import '../theme/app_visual_tokens.dart';
@@ -156,34 +160,34 @@ class StructuredQueryEditingController extends TextEditingController {
 
 IconData defaultStructuredQualifierIcon(String qualifierKey) =>
     switch (qualifierKey) {
-      'type' || 'kind' => FLucideIcons.layers,
-      'project' || 'repo' => FLucideIcons.folderGit2,
-      'role' => FLucideIcons.user,
-      'is' => FLucideIcons.sparkles,
-      'has' => FLucideIcons.link,
-      'plan' => FLucideIcons.listChecks,
-      'ticket' => FLucideIcons.ticket,
-      'status' || 'phase' => FLucideIcons.circleDot,
-      'scope' => FLucideIcons.folder,
-      'target' => FLucideIcons.wrench,
-      'trust' => FLucideIcons.shieldAlert,
-      'horizon' => FLucideIcons.clock,
-      'bind' => FLucideIcons.sparkles,
-      'capability' => FLucideIcons.cpu,
-      'transport' => FLucideIcons.plug,
-      'access' => FLucideIcons.shieldAlert,
-      'source' => FLucideIcons.inbox,
-      'install' => FLucideIcons.plug,
-      'owner' => FLucideIcons.user,
-      'branch' => FLucideIcons.gitBranch,
-      'collaboration' => FLucideIcons.users,
-      'provider' => FLucideIcons.cloud,
-      'worker' || 'executor' || 'agent' => FLucideIcons.cpu,
-      'skill' => FLucideIcons.sparkles,
-      'mcp' => FLucideIcons.plug,
-      'satisfies' => FLucideIcons.award,
-      'event' => FLucideIcons.webhook,
-      _ => FLucideIcons.slidersHorizontal,
+      'type' || 'kind' => LucideIcons.layers,
+      'project' || 'repo' => LucideIcons.folderGit2,
+      'role' => LucideIcons.user,
+      'is' => LucideIcons.sparkles,
+      'has' => LucideIcons.link,
+      'plan' => LucideIcons.listChecks,
+      'ticket' => LucideIcons.ticket,
+      'status' || 'phase' => LucideIcons.circleDot,
+      'scope' => LucideIcons.folder,
+      'target' => LucideIcons.wrench,
+      'trust' => LucideIcons.shieldAlert,
+      'horizon' => LucideIcons.clock,
+      'bind' => LucideIcons.sparkles,
+      'capability' => LucideIcons.cpu,
+      'transport' => LucideIcons.plug,
+      'access' => LucideIcons.shieldAlert,
+      'source' => LucideIcons.inbox,
+      'install' => LucideIcons.plug,
+      'owner' => LucideIcons.user,
+      'branch' => LucideIcons.gitBranch,
+      'collaboration' => LucideIcons.users,
+      'provider' => LucideIcons.cloud,
+      'worker' || 'executor' || 'agent' => LucideIcons.cpu,
+      'skill' => LucideIcons.sparkles,
+      'mcp' => LucideIcons.plug,
+      'satisfies' => LucideIcons.award,
+      'event' => LucideIcons.webhook,
+      _ => LucideIcons.slidersHorizontal,
     };
 
 /// Reusable GitHub Issues–style structured search and filter bar with inline
@@ -247,7 +251,11 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
   FocusOnKeyEventCallback? _prevExternalOnKeyEvent;
 
   final OverlayPortalController _portalController = OverlayPortalController();
+  final LayerLink _portalLink = LayerLink();
   final ScrollController _popupScrollController = ScrollController();
+  double _anchorWidth = 280;
+  double _anchorTop = 0;
+  double _anchorBottom = 0;
   final Object _tapGroupId = Object();
   final Map<String, GlobalKey> _itemKeys = {};
 
@@ -765,7 +773,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
             ),
             if (item.selected) ...[
               const SizedBox(width: 6),
-              Icon(FLucideIcons.check, size: 13, color: theme.colors.primary),
+              Icon(LucideIcons.check, size: 13, color: theme.colors.primary),
             ],
             if (item.count != null) ...[
               const SizedBox(width: 6),
@@ -801,10 +809,10 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
       headerIcon = _iconForQualifier(activeKey);
       headerTitle = '选择$label · $prefix$activeKey:';
     } else if (state.negated) {
-      headerIcon = FLucideIcons.slidersHorizontal;
+      headerIcon = LucideIcons.slidersHorizontal;
       headerTitle = '排除条件 (-)';
     } else {
-      headerIcon = FLucideIcons.slidersHorizontal;
+      headerIcon = LucideIcons.slidersHorizontal;
       headerTitle = '筛选条件';
     }
 
@@ -1013,7 +1021,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               ),
               padding: const EdgeInsets.fromLTRB(2, 0, 7, 0),
               onPress: () => _removeToken(token),
-              child: Icon(FLucideIcons.x, size: 10, color: textColor),
+              child: Icon(LucideIcons.x, size: 10, color: textColor),
             ),
           ],
         ),
@@ -1029,47 +1037,73 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
     final activeQualifiers = parsed.activeQualifiers;
     final shortcutHint = widget.shortcutHint;
 
-    return FPortal(
-      control: FOverlayControl.managed(controller: _portalController),
-      constraints: FAutoWidthPortalConstraints(
-        maxHeight: widget.maxPopoverHeight,
-      ),
-      portalAnchor: AlignmentDirectional.topStart,
-      childAnchor: AlignmentDirectional.bottomStart,
-      spacing: const FPortalSpacing(6),
-      overflow: FPortalOverflow.flip,
-      traversalGrouped: false,
-      portalBuilder: (context, _, _) => _buildSuggestionPopover(context),
-      child: TapRegion(
-        groupId: _tapGroupId,
-        onTapOutside: (_) => _closePopover(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              label: widget.hint.trim().isNotEmpty ? widget.hint : '搜索与筛选',
-              child: FTextField(
-                key: widget.fieldKey,
-                focusNode: _focusNode,
-                groupId: _tapGroupId,
-                control: FTextFieldControl.managed(controller: _controller),
-                hint: widget.hint,
-                onTap: _handleFieldTap,
-                onTapAlwaysCalled: true,
-                prefixBuilder: (_, _, _) => Padding(
-                  padding: const EdgeInsets.only(left: 10, right: 6),
-                  child: Icon(
-                    FLucideIcons.search,
+    return CompositedTransformTarget(
+      link: _portalLink,
+      child: OverlayPortal(
+        controller: _portalController,
+        overlayChildBuilder: (overlayCtx) {
+          final ro = context.findRenderObject();
+          if (ro is RenderBox && ro.hasSize) {
+            final pos = ro.localToGlobal(Offset.zero);
+            _anchorWidth = ro.size.width;
+            _anchorTop = pos.dy;
+            _anchorBottom = pos.dy + ro.size.height;
+          }
+          final mediaH = MediaQuery.sizeOf(overlayCtx).height;
+          final spaceBelow = (mediaH - _anchorBottom - 18).clamp(0.0, mediaH);
+          final spaceAbove = (_anchorTop - 18).clamp(0.0, mediaH);
+          final openAbove =
+              spaceBelow < widget.maxPopoverHeight && spaceAbove > spaceBelow;
+          final maxH = (openAbove ? spaceAbove : spaceBelow).clamp(
+            96.0,
+            widget.maxPopoverHeight,
+          );
+          return CompositedTransformFollower(
+            link: _portalLink,
+            showWhenUnlinked: false,
+            targetAnchor: openAbove ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: openAbove
+                ? Alignment.bottomLeft
+                : Alignment.topLeft,
+            offset: Offset(0, openAbove ? -6 : 6),
+            child: Align(
+              alignment: openAbove ? Alignment.bottomLeft : Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: _anchorWidth,
+                  maxWidth: _anchorWidth,
+                  maxHeight: maxH,
+                ),
+                child: _buildSuggestionPopover(overlayCtx),
+              ),
+            ),
+          );
+        },
+        child: TapRegion(
+          groupId: _tapGroupId,
+          onTapOutside: (_) => _closePopover(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                label: widget.hint.trim().isNotEmpty ? widget.hint : '搜索与筛选',
+                child: SaTextField(
+                  key: widget.fieldKey,
+                  focusNode: _focusNode,
+                  groupId: _tapGroupId,
+                  controller: _controller,
+                  hint: widget.hint,
+                  onTap: _handleFieldTap,
+                  contentPadding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
+                  leading: Icon(
+                    LucideIcons.search,
                     size: 14,
                     color: parsed.hasActiveFilters
                         ? theme.colors.primary
                         : theme.colors.mutedForeground,
                   ),
-                ),
-                suffixBuilder: (_, _, _) => Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Row(
+                  trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_controller.text.isNotEmpty)
@@ -1082,7 +1116,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                           padding: const EdgeInsets.all(5),
                           onPress: _handleClearAll,
                           child: Icon(
-                            FLucideIcons.x,
+                            LucideIcons.x,
                             size: 13,
                             color: theme.colors.mutedForeground,
                           ),
@@ -1124,7 +1158,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                           clipBehavior: Clip.none,
                           children: [
                             Icon(
-                              FLucideIcons.slidersHorizontal,
+                              LucideIcons.slidersHorizontal,
                               size: 13,
                               color:
                                   _portalController.isShowing ||
@@ -1152,20 +1186,20 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                   ),
                 ),
               ),
-            ),
-            if (widget.showActiveChips && activeQualifiers.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Wrap(
-                key: widget.activeFiltersKey,
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final token in activeQualifiers)
-                    _buildActiveQualifierChip(context, token),
-                ],
-              ),
+              if (widget.showActiveChips && activeQualifiers.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  key: widget.activeFiltersKey,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final token in activeQualifiers)
+                      _buildActiveQualifierChip(context, token),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

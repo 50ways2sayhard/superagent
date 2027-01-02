@@ -38,6 +38,7 @@ abstract interface class PreviewRepository {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   });
 
   Future<PreviewLogsResultView> logs({
@@ -129,10 +130,12 @@ class TransportPreviewRepository implements PreviewRepository {
     String? project,
     String? path,
     required String server,
+    bool confirmed = false,
   }) => _transport.previewRestartServer(
     project: project,
     path: path,
     server: server,
+    confirmed: confirmed,
   );
 
   @override

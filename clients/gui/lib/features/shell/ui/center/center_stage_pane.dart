@@ -12,11 +12,13 @@ import '../../../insights/state/insights_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_accept_hooks_dialog.dart';
+import '../../../plans/ui/plans_stage.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/attention_summary.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../tickets/ui/board/board_stage.dart';
+import '../../../tickets/ui/board/deliverables_library_view.dart';
 import '../../../governance/ui/stages/cron_stage.dart';
 import '../../../insights/ui/decisions_stage.dart';
 import '../../../insights/ui/observability_stage.dart';
@@ -198,26 +200,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
       }
     }
     return false;
-  }
-
-  /// Horizontal padding framing the centered reading column, matching the
-  /// `compact` / `medium` / `expanded` spacing scale from DESIGN.md.
-  double get _readingColumnPadding =>
-      ConversationScrollFrame.horizontalMarginFor(widget.sizeClass);
-
-  Widget _centeredReadingColumn(Widget child) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: AppVisualTokens.readingMaxWidth,
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: _readingColumnPadding),
-          child: SizedBox(width: double.infinity, child: child),
-        ),
-      ),
-    );
   }
 
   @override
@@ -498,6 +480,84 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               );
                             },
                           ),
+                          NavSection.plans => Builder(
+                            key: const ValueKey<String>(
+                              'shell.stageBody.plans',
+                            ),
+                            builder: (context) {
+                              final plansState = context
+                                  .watch<PlansBloc>()
+                                  .state;
+                              final boardSlice = context.select(
+                                (TicketBoardCubit c) => (
+                                  tickets: c.state.tickets,
+                                  selectedProjectScope:
+                                      c.state.selectedProjectScope,
+                                  searchQuery: c.state.searchQuery,
+                                  selectedTicketIds: c.state.selectedTicketIds,
+                                  lastToggledTicketId:
+                                      c.state.lastToggledTicketId,
+                                ),
+                              );
+                              final govState = context
+                                  .watch<GovernanceBloc>()
+                                  .state;
+                              return PlansStage(
+                                plans: plansState,
+                                gov: govState,
+                                board: TicketBoardState(
+                                  tickets: boardSlice.tickets,
+                                  selectedProjectScope:
+                                      boardSlice.selectedProjectScope,
+                                  searchQuery: boardSlice.searchQuery,
+                                  selectedTicketIds:
+                                      boardSlice.selectedTicketIds,
+                                  lastToggledTicketId:
+                                      boardSlice.lastToggledTicketId,
+                                ),
+                                scrollController: _scrollCoordinator
+                                    .controllerFor('shell.scroll.plans'),
+                                searchFocusNode: widget.searchFocusNode,
+                                onCitePlanInMainSession: _citePlanInMainSession,
+                                onDraftPlanInMainSession:
+                                    _draftPlanInMainSession,
+                              );
+                            },
+                          ),
+                          NavSection.artifacts => Builder(
+                            key: const ValueKey<String>(
+                              'shell.stageBody.artifacts',
+                            ),
+                            builder: (context) {
+                              final boardSlice = context.select(
+                                (TicketBoardCubit c) => (
+                                  tickets: c.state.tickets,
+                                  selectedProjectScope:
+                                      c.state.selectedProjectScope,
+                                  artifactsSearchQuery:
+                                      c.state.artifactsSearchQuery,
+                                ),
+                              );
+                              final govState = context
+                                  .watch<GovernanceBloc>()
+                                  .state;
+                              final detailState = context
+                                  .watch<TicketDetailBloc>()
+                                  .state;
+                              return DeliverablesLibraryView(
+                                board: TicketBoardState(
+                                  tickets: boardSlice.tickets,
+                                  selectedProjectScope:
+                                      boardSlice.selectedProjectScope,
+                                  artifactsSearchQuery:
+                                      boardSlice.artifactsSearchQuery,
+                                ),
+                                detail: detailState,
+                                avatarForRole: govState.avatarForRole,
+                                searchFocusNode: widget.searchFocusNode,
+                              );
+                            },
+                          ),
                           NavSection.cron => Builder(
                             key: const ValueKey<String>('shell.stageBody.cron'),
                             builder: (context) => CronStage(
@@ -541,6 +601,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                         };
                         final freezeHeavyBody =
                             section == NavSection.work ||
+                            section == NavSection.plans ||
+                            section == NavSection.artifacts ||
                             section == NavSection.cron ||
                             section == NavSection.decisions ||
                             section == NavSection.observability ||
@@ -588,32 +650,30 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                 pendingHumanQuestionCounts:
                                     plansSlice.pendingHumanQuestionCounts,
                               );
-                              return _centeredReadingColumn(
-                                ActivePlansComposerStrip(
-                                  plans: plans,
-                                  dismissPopoverSignal:
-                                      _dismissActivePlansPopoverSignal,
-                                  onCitePlan: _citePlanInMainSession,
-                                  onOpenPlan: (planId) {
-                                    context.read<PlansBloc>().add(
-                                      PlanSelected(planId),
-                                    );
-                                    context.read<ShellLayoutCubit>().openWork(
-                                      mode: 'plans',
-                                    );
-                                  },
-                                  onOpenAllPlans: () => context
-                                      .read<ShellLayoutCubit>()
-                                      .openWork(mode: 'plans'),
-                                  onAcceptPlan: (planId) =>
-                                      confirmAndAcceptPlanById(context, planId),
-                                  onExecutePlan: (planId) => context
-                                      .read<PlansBloc>()
-                                      .add(PlanExecuted(planId, mode: 'auto')),
-                                  onStartBacklog: (planId) => context
-                                      .read<PlansBloc>()
-                                      .add(PlanBacklogStarted(planId)),
-                                ),
+                              return ActivePlansComposerStrip(
+                                plans: plans,
+                                dismissPopoverSignal:
+                                    _dismissActivePlansPopoverSignal,
+                                onCitePlan: _citePlanInMainSession,
+                                onOpenPlan: (planId) {
+                                  context.read<PlansBloc>().add(
+                                    PlanSelected(planId),
+                                  );
+                                  context.read<ShellLayoutCubit>().openWork(
+                                    mode: 'plans',
+                                  );
+                                },
+                                onOpenAllPlans: () => context
+                                    .read<ShellLayoutCubit>()
+                                    .openWork(mode: 'plans'),
+                                onAcceptPlan: (planId) =>
+                                    confirmAndAcceptPlanById(context, planId),
+                                onExecutePlan: (planId) => context
+                                    .read<PlansBloc>()
+                                    .add(PlanExecuted(planId, mode: 'auto')),
+                                onStartBacklog: (planId) => context
+                                    .read<PlansBloc>()
+                                    .add(PlanBacklogStarted(planId)),
                               );
                             },
                           ),

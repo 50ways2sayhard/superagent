@@ -50,6 +50,7 @@ export interface PreviewServerState {
   cwd: string
   port: number
   url: string
+  env?: Record<string, string>
   readyPath: string
   readyTimeoutMs: number
   status: PreviewServerStatus
@@ -168,7 +169,7 @@ export interface PreviewManagerPort {
   startServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -183,7 +184,7 @@ export interface PreviewManagerPort {
   restartServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -210,6 +211,20 @@ export interface PreviewManagerPort {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+/**
+ * Canonical approval signature for a configured dev server command.
+ * Covers all execution-affecting fields (`name`, `cwd`, `command`, `port`, and
+ * sorted `env` entries) so any mutation invalidates prior approval.
+ */
+export function previewCommandSignature(
+  server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command' | 'port' | 'env'>,
+): string {
+  const canonicalEnv = JSON.stringify(
+    Object.entries(server.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
+  return `${server.name}\0${server.cwd}\0${server.command}\0${server.port}\0${canonicalEnv}`
+}
 
 /**
  * Returns true if and only if `rawUrl` is an http/https URL pointing strictly

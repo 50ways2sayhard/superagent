@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -18,6 +20,8 @@ import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../shared/governance_unsaved_guard.dart';
 import 'github_repo_picker_panel.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 enum _ProjectSourceMode { local, github, git }
 
@@ -430,8 +434,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           children: [
             Icon(
               _editingOriginalName == null
-                  ? FLucideIcons.folderPlus
-                  : FLucideIcons.pencil,
+                  ? LucideIcons.folderPlus
+                  : LucideIcons.pencil,
               size: 16,
               color: theme.colors.primary,
             ),
@@ -463,10 +467,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             AppIconButton(
               key: const Key('shell.projects.closeEditorButton'),
               semanticLabel: '关闭编辑器',
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               onPress: widget.gov.isSaving ? null : _handleCancel,
-              child: const Icon(FLucideIcons.x, size: 15),
+              child: const Icon(LucideIcons.x, size: 15),
             ),
           ],
         ),
@@ -488,37 +492,37 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             spacing: 4,
             runSpacing: 4,
             children: [
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.local'),
                 variant: _sourceMode == _ProjectSourceMode.local
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folder, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.local),
+                leading: const Icon(LucideIcons.folder, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.local),
                 child: const Text('本地目录'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.github'),
                 variant: _sourceMode == _ProjectSourceMode.github
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folderGit2, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.github),
+                leading: const Icon(LucideIcons.folderGit2, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.github),
                 child: const Text('GitHub 仓库'),
               ),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.kind.git'),
                 variant: _sourceMode == _ProjectSourceMode.git
-                    ? FButtonVariant.primary
-                    : FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.gitBranch, size: 14),
-                onPress: () => _selectSourceMode(_ProjectSourceMode.git),
+                leading: const Icon(LucideIcons.gitBranch, size: 14),
+                onPressed: () => _selectSourceMode(_ProjectSourceMode.git),
                 child: const Text('远程 Git 仓库'),
               ),
             ],
@@ -553,50 +557,48 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               Expanded(
                 child: Semantics(
                   label: '项目目录',
-                  child: FTextField(
+                  child: SaTextField(
                     key: const Key('shell.projects.pathField'),
-                    control: FTextFieldControl.managed(
-                      controller: _pathController,
-                      onChange: (value) {
-                        final raw = value.text.trim();
-                        if (RegExp(
-                              r'^(https?://|git@|ssh://)',
-                              caseSensitive: false,
-                            ).hasMatch(raw) ||
-                            raw.endsWith('.git')) {
-                          setState(() {
-                            _kind = 'git';
-                            _sourceMode = _ProjectSourceMode.git;
-                            _gitUrlController.text = raw;
-                            _pathController.clear();
-                            _formError = null;
-                            if (!_nameManuallyEdited) {
-                              final suggested = _suggestProjectNameFromGitUrl(
-                                raw,
-                              );
-                              _setAutoSuggestedName(suggested);
-                            }
-                          });
-                          return;
-                        }
-                        if (_formError != null) {
-                          setState(() => _formError = null);
-                        }
-                      },
-                    ),
+                    controller: _pathController,
+                    onChanged: (value) {
+                      final raw = value.trim();
+                      if (RegExp(
+                            r'^(https?://|git@|ssh://)',
+                            caseSensitive: false,
+                          ).hasMatch(raw) ||
+                          raw.endsWith('.git')) {
+                        setState(() {
+                          _kind = 'git';
+                          _sourceMode = _ProjectSourceMode.git;
+                          _gitUrlController.text = raw;
+                          _pathController.clear();
+                          _formError = null;
+                          if (!_nameManuallyEdited) {
+                            final suggested = _suggestProjectNameFromGitUrl(
+                              raw,
+                            );
+                            _setAutoSuggestedName(suggested);
+                          }
+                        });
+                        return;
+                      }
+                      if (_formError != null) {
+                        setState(() => _formError = null);
+                      }
+                    },
                     hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
-                    clearable: (v) => v.text.isNotEmpty,
+                    clearable: true,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.projects.pickDirButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.md,
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.md,
                 mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.folderOpen, size: 15),
-                onPress: _pickingDir ? null : _pickDirectory,
+                leading: const Icon(LucideIcons.folderOpen, size: 15),
+                onPressed: _pickingDir ? null : _pickDirectory,
                 child: Text(_pickingDir ? '选择中…' : '选择目录'),
               ),
             ],
@@ -620,30 +622,30 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.projects.isolation.worktree'),
                   variant: _isolation == 'worktree'
-                      ? FButtonVariant.primary
-                      : FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.gitBranch, size: 14),
-                  onPress: () => setState(() {
+                  leading: const Icon(LucideIcons.gitBranch, size: 14),
+                  onPressed: () => setState(() {
                     _isolation = 'worktree';
                     _formError = null;
                   }),
                   child: const Text('Worktree 隔离'),
                 ),
                 const SizedBox(width: 4),
-                FButton(
+                SaButton.custom(
                   key: const Key('shell.projects.isolation.direct'),
                   variant: _isolation == 'direct'
-                      ? FButtonVariant.primary
-                      : FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                      ? SaButtonVariant.primary
+                      : SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  prefix: const Icon(FLucideIcons.folder, size: 14),
-                  onPress: () => setState(() {
+                  leading: const Icon(LucideIcons.folder, size: 14),
+                  onPressed: () => setState(() {
                     _isolation = 'direct';
                     _formError = null;
                   }),
@@ -679,44 +681,40 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           ],
           LayoutBuilder(
             builder: (context, constraints) {
-              final gitUrlField = FTextField(
+              final gitUrlField = SaTextField(
                 key: const Key('shell.projects.gitUrlField'),
-                control: FTextFieldControl.managed(
-                  controller: _gitUrlController,
-                  onChange: (value) {
-                    if (_settingGitUrlProgrammatically) return;
-                    final raw = value.text.trim();
-                    if ((raw.startsWith('/') || raw.startsWith('~/')) &&
-                        !raw.endsWith('.git')) {
-                      setState(() {
-                        _kind = 'local';
-                        _sourceMode = _ProjectSourceMode.local;
-                        _selectedGithubRepoFullName = null;
-                        _pathController.text = raw;
-                        _gitUrlController.clear();
-                        _formError = null;
-                      });
-                      return;
-                    }
+                controller: _gitUrlController,
+                onChanged: (value) {
+                  if (_settingGitUrlProgrammatically) return;
+                  final raw = value.trim();
+                  if ((raw.startsWith('/') || raw.startsWith('~/')) &&
+                      !raw.endsWith('.git')) {
                     setState(() {
+                      _kind = 'local';
+                      _sourceMode = _ProjectSourceMode.local;
                       _selectedGithubRepoFullName = null;
-                      if (!_nameManuallyEdited) {
-                        final suggested = _suggestProjectNameFromGitUrl(raw);
-                        _setAutoSuggestedName(suggested);
-                      }
-                      if (_formError != null) _formError = null;
+                      _pathController.text = raw;
+                      _gitUrlController.clear();
+                      _formError = null;
                     });
-                  },
-                ),
-                label: const Text('Git 仓库地址'),
+                    return;
+                  }
+                  setState(() {
+                    _selectedGithubRepoFullName = null;
+                    if (!_nameManuallyEdited) {
+                      final suggested = _suggestProjectNameFromGitUrl(raw);
+                      _setAutoSuggestedName(suggested);
+                    }
+                    if (_formError != null) _formError = null;
+                  });
+                },
+                labelWidget: const Text('Git 仓库地址'),
                 hint: '例如：https://github.com/org/repo.git',
               );
-              final branchField = FTextField(
+              final branchField = SaTextField(
                 key: const Key('shell.projects.branchField'),
-                control: FTextFieldControl.managed(
-                  controller: _branchController,
-                ),
-                label: const Text('分支（可选）'),
+                controller: _branchController,
+                labelWidget: const Text('分支（可选）'),
                 hint: '默认主分支',
               );
               if (constraints.maxWidth >= 540) {
@@ -743,36 +741,35 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, constraints) {
-            final nameField = FTextField(
+            final nameField = SaTextField(
               key: const Key('shell.projects.nameField'),
-              control: FTextFieldControl.managed(
-                controller: _nameController,
-                onChange: (value) => setState(() {
-                  if (!_settingNameProgrammatically) {
-                    _nameManuallyEdited = value.text.trim().isNotEmpty;
-                  }
-                  if (_formError != null) _formError = null;
-                }),
-              ),
-              label: const Text('项目名称'),
+              controller: _nameController,
+              onChanged: (value) => setState(() {
+                if (!_settingNameProgrammatically) {
+                  _nameManuallyEdited = value.trim().isNotEmpty;
+                }
+                if (_formError != null) _formError = null;
+              }),
+              labelWidget: const Text('项目名称'),
               hint: '例如：superagent / app-web',
-              description: liveName.isNotEmpty
+              descriptionWidget: liveName.isNotEmpty
                   ? Text('在对话中输入 @$liveName 即可关联')
                   : null,
             );
-            final ownerField = FSelect<String>(
+            final ownerField = SaSelect<String>(
               key: const Key('shell.projects.ownerRoleSelect'),
-              label: const Text('项目负责人（角色）'),
-              hint: '选择负责此项目的角色',
-              items: ownerItems,
-              control: FSelectControl.lifted(
-                value: ownerItems.containsValue(_ownerRole) ? _ownerRole : '',
-                onChange: (v) {
-                  if (v != null) {
-                    setState(() => _ownerRole = v);
-                  }
-                },
-              ),
+              labelWidget: const Text('项目负责人（角色）'),
+              placeholder: '选择负责此项目的角色',
+              options: [
+                for (final entry in (ownerItems).entries)
+                  SaSelectOption<String>(value: entry.value, label: entry.key),
+              ],
+              value: ownerItems.containsValue(_ownerRole) ? _ownerRole : '',
+              onChangedNullable: (v) {
+                if (v != null) {
+                  setState(() => _ownerRole = v);
+                }
+              },
             );
             if (constraints.maxWidth >= 540) {
               return Row(
@@ -791,34 +788,28 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           },
         ),
         const SizedBox(height: 12),
-        FTextField(
+        SaTextField(
           key: const Key('shell.projects.descriptionField'),
-          control: FTextFieldControl.managed(
-            controller: _descriptionController,
-          ),
-          label: const Text('项目说明（可选）'),
+          controller: _descriptionController,
+          labelWidget: const Text('项目说明（可选）'),
           hint: '说明项目背景、技术栈或关键词，方便自然对话自动匹配…',
           maxLines: 2,
         ),
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, constraints) {
-            final githubRepoField = FTextField(
+            final githubRepoField = SaTextField(
               key: const Key('shell.projects.githubRepoField'),
-              control: FTextFieldControl.managed(
-                controller: _githubRepoController,
-                onChange: (_) => setState(() {}),
-              ),
-              label: const Text('GitHub 仓库绑定（可选）'),
+              controller: _githubRepoController,
+              onChanged: (_) => setState(() {}),
+              labelWidget: const Text('GitHub 仓库绑定（可选）'),
               hint: '例如：owner/repo',
             );
-            final linearTeamField = FTextField(
+            final linearTeamField = SaTextField(
               key: const Key('shell.projects.linearTeamKeyField'),
-              control: FTextFieldControl.managed(
-                controller: _linearTeamKeyController,
-                onChange: (_) => setState(() {}),
-              ),
-              label: const Text('Linear Team Key（可选）'),
+              controller: _linearTeamKeyController,
+              onChanged: (_) => setState(() {}),
+              labelWidget: const Text('Linear Team Key（可选）'),
               hint: '例如：ENG',
             );
             if (constraints.maxWidth >= 540) {
@@ -853,29 +844,27 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         const SizedBox(height: 12),
         Row(
           children: [
-            FButton(
+            SaButton.custom(
               key: const Key('shell.projects.saveButton'),
-              size: FButtonSizeVariant.sm,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              prefix: widget.gov.isSaving
+              leading: widget.gov.isSaving
                   ? const SizedBox(
                       width: 12,
                       height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
+                      child: SaSpinner(size: SaSpinnerSize.sm),
                     )
-                  : const Icon(FLucideIcons.check, size: 14),
-              onPress: widget.gov.isSaving ? null : _save,
+                  : const Icon(LucideIcons.check, size: 14),
+              onPressed: widget.gov.isSaving ? null : _save,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存项目'),
             ),
             const SizedBox(width: 8),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.projects.cancelButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.gov.isSaving ? null : _handleCancel,
+              onPressed: widget.gov.isSaving ? null : _handleCancel,
               child: const Text('取消'),
             ),
           ],
@@ -889,7 +878,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         child: formContent,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.projects.editorCard'),
       child: Padding(padding: const EdgeInsets.all(16), child: formContent),
     );

@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -83,10 +85,10 @@ test('isLoopbackUrl and isAllowedConfiguredPreviewUrl enforce strict loopback or
   assert.equal(isAllowedConfiguredPreviewUrl('http://example.com:3000/', servers), false)
 })
 
-test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', () => {
+test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-launch-val-'))
   try {
-    const ok = validateLaunchConfig(
+    const ok = await validateLaunchConfig(
       {
         version: 1,
         autoVerify: true,
@@ -105,7 +107,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(ok.ok, true)
 
-    const badUrl = validateLaunchConfig(
+    const badUrl = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -116,7 +118,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badUrl.ok, false)
 
-    const badCwd = validateLaunchConfig(
+    const badCwd = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -133,7 +135,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badCwd.ok, false)
 
-    const dupName = validateLaunchConfig(
+    const dupName = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -1182,10 +1184,232 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
   }
 })
 
-test('commandSignature includes canonicalized env and preview/restart enforces confirmation without stopping running servers', async () => {
+test('launch config helpers and preview API enforce realpath confinement and reject symlinks', async () => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'sa-launch-symlink-'))
+  const wsA = join(baseDir, 'ws-a')
+  const wsB = join(baseDir, 'ws-b')
+  const wsC = join(baseDir, 'ws-c')
+  const outsideDir = join(baseDir, 'outside')
+  const canaryPath = join(outsideDir, 'canary.json')
+  const canaryOriginal = '{"canary":"original"}\n'
+
+  mkdirSync(join(wsA, '.superagent'), { recursive: true })
+  mkdirSync(wsB, { recursive: true })
+  mkdirSync(wsC, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(canaryPath, canaryOriginal, 'utf8')
+
+  // Path A: symlinked .superagent/launch.json -> outside canary file
+  symlinkSync(canaryPath, join(wsA, '.superagent', 'launch.json'))
+
+  // Path A2: symlinked .superagent directory -> outsideDir
+  symlinkSync(outsideDir, join(wsC, '.superagent'))
+
+  // Path B: symlinked subdirectory -> outsideDir, plus valid subdir, internal symlink, and broken symlink
+  mkdirSync(join(wsB, 'apps', 'web'), { recursive: true })
+  symlinkSync(outsideDir, join(wsB, 'escape-cwd'))
+  symlinkSync(join(wsB, 'apps', 'web'), join(wsB, 'internal-link'))
+  symlinkSync(join(outsideDir, 'missing-target'), join(wsB, 'broken-link'))
+
+  const makeCfg = (cwd: string, command = 'npm run dev', port = 5173) => ({
+    version: 1 as const,
+    autoVerify: true,
+    servers: [
+      {
+        name: 'web',
+        framework: 'node' as const,
+        command,
+        cwd,
+        port,
+        url: `http://127.0.0.1:${port}`,
+      },
+    ],
+  })
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 500 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [
+      { id: 'ws-a', name: 'ws-a', kind: 'local', path: wsA },
+      { id: 'ws-b', name: 'ws-b', kind: 'local', path: wsB },
+      { id: 'ws-c', name: 'ws-c', kind: 'local', path: wsC },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  try {
+    // 1. Direct helper checks: validateLaunchConfig rejects escaping & broken symlinks, allows real & internal
+    const escapeVal = await validateLaunchConfig(makeCfg('escape-cwd'), wsB)
+    assert.equal(escapeVal.ok, false)
+
+    const nestedEscapeVal = await validateLaunchConfig(makeCfg('escape-cwd/sub/not-created'), wsB)
+    assert.equal(nestedEscapeVal.ok, false)
+
+    const brokenVal = await validateLaunchConfig(makeCfg('broken-link'), wsB)
+    assert.equal(brokenVal.ok, false)
+
+    const validSubdir = await validateLaunchConfig(makeCfg('apps/web'), wsB)
+    assert.equal(validSubdir.ok, true)
+
+    const validFutureSubdir = await validateLaunchConfig(makeCfg('apps/future-service'), wsB)
+    assert.equal(validFutureSubdir.ok, true)
+
+    const validInternalLink = await validateLaunchConfig(makeCfg('internal-link'), wsB)
+    assert.equal(validInternalLink.ok, true)
+
+    // 2. Direct helper checks: readLaunchConfig & writeLaunchConfig reject symlinked launch.json and .superagent
+    const readSymlinkFile = await readLaunchConfig(wsA)
+    assert.equal(readSymlinkFile.exists, true)
+    assert.ok('error' in readSymlinkFile && readSymlinkFile.error.includes('symbolic link'))
+
+    const writeSymlinkFile = await writeLaunchConfig(wsA, makeCfg('.'))
+    assert.equal(writeSymlinkFile.ok, false)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    const readSymlinkDir = await readLaunchConfig(wsC)
+    assert.equal(readSymlinkDir.exists, true)
+    assert.ok('error' in readSymlinkDir && readSymlinkDir.error.includes('symbolic link'))
+
+    const writeSymlinkDir = await writeLaunchConfig(wsC, makeCfg('.'))
+    assert.equal(writeSymlinkDir.ok, false)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 3. HTTP API Path A: symlinked .superagent/launch.json -> canary untouched, HTTP 400
+    const apiSaveSymlinkFile = await post('preview/save-config', {
+      project: 'ws-a',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkFile.status, 400)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    // 4. HTTP API Path A2: symlinked .superagent dir -> HTTP 400, nothing written outside
+    const apiSaveSymlinkDir = await post('preview/save-config', {
+      project: 'ws-c',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkDir.status, 400)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 5. HTTP API Path B: symlinked cwd -> save-config rejected with HTTP 400
+    const apiSaveEscapeCwd = await post('preview/save-config', {
+      project: 'ws-b',
+      confirmed: true,
+      config: makeCfg('escape-cwd'),
+    })
+    assert.equal(apiSaveEscapeCwd.status, 400)
+
+    // 6. HTTP API Path B (untrusted repo with launch.json already on disk): start rejected with HTTP 400 and no process spawned
+    const markerFile = join(outsideDir, 'pwned.txt')
+    const port = await getFreePort()
+    mkdirSync(join(wsB, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(wsB, '.superagent', 'launch.json'),
+      JSON.stringify(
+        makeCfg(
+          'escape-cwd',
+          `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+          port,
+        ),
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const apiStartEscapeCwd = await post('preview/start', {
+      project: 'ws-b',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(apiStartEscapeCwd.status, 400)
+    assert.equal(existsSync(markerFile), false)
+
+    // 7. TOCTOU protection in DevServerSupervisor.startServer: swap valid subdir for symlink after config is cached
+    const toctouDir = join(wsB, 'toctou-sub')
+    mkdirSync(toctouDir, { recursive: true })
+    const savedValid = await writeLaunchConfig(
+      wsB,
+      makeCfg(
+        'toctou-sub',
+        `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+        port,
+      ),
+    )
+    assert.equal(savedValid.ok, true)
+    // Populate configCache while toctou-sub is a real directory
+    const cachedSnap = await supervisor.getSnapshot(wsB)
+    assert.equal(cachedSnap.servers.length, 1)
+    // Swap toctou-sub with a symlink pointing outside workspaceRoot
+    rmSync(toctouDir, { recursive: true, force: true })
+    symlinkSync(outsideDir, toctouDir)
+    const toctouStart = await supervisor.startServer(wsB, 'web', { approve: true })
+    assert.equal(toctouStart.ok, false)
+    if (!toctouStart.ok) {
+      assert.equal(toctouStart.status, 400)
+      assert.equal(toctouStart.code, 'INVALID_CWD')
+    }
+    assert.equal(existsSync(markerFile), false)
+
+    // 8. restartServer aligns INVALID_LAUNCH_CONFIG (400) vs NO_LAUNCH_CONFIG (404) with startServer
+    const restartSymlink = await supervisor.restartServer(wsA, 'web', { approve: true })
+    assert.equal(restartSymlink.ok, false)
+    if (!restartSymlink.ok) {
+      assert.equal(restartSymlink.status, 400)
+      assert.equal(restartSymlink.code, 'INVALID_LAUNCH_CONFIG')
+    }
+    const emptyWs = join(baseDir, 'ws-empty')
+    mkdirSync(emptyWs, { recursive: true })
+    const restartMissing = await supervisor.restartServer(emptyWs, 'web', { approve: true })
+    assert.equal(restartMissing.ok, false)
+    if (!restartMissing.ok) {
+      assert.equal(restartMissing.status, 404)
+      assert.equal(restartMissing.code, 'NO_LAUNCH_CONFIG')
+    }
+  } finally {
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(baseDir, { recursive: true, force: true })
+  }
+})
+
+test('commandSignature includes canonicalized env and port, and preview/restart enforces confirmation without stopping running servers', async () => {
   const dir1 = mkdtempSync(join(tmpdir(), 'sa-preview-env-sig-'))
   const dir2 = mkdtempSync(join(tmpdir(), 'sa-preview-restart-auth-'))
   const port1 = await getFreePort()
+  const port1Alt = await getFreePort()
   const port2 = await getFreePort()
 
   const writeDemoServer = (dir: string, port: number, markerEnv: string) => {
@@ -1299,6 +1523,12 @@ srv.listen(port, '127.0.0.1', () => {
 
     // Empty env: {} must match omitted env (no spurious re-confirmation)
     writeLaunch(dir1, 'web', script1, port1, {})
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), true)
+
+    // Changing port (injected as env.PORT on spawn) must invalidate prior approval
+    writeLaunch(dir1, 'web', script1, port1Alt)
+    assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), false)
+    writeLaunch(dir1, 'web', script1, port1)
     assert.equal(await supervisor.isServerCommandApproved(dir1, 'web'), true)
 
     // Injecting an env variable must invalidate prior approval
@@ -1421,7 +1651,7 @@ srv.listen(port, '127.0.0.1', () => {
   }
 })
 
-test('ControlEngine preview restart requires L2 proposal for unapproved or env-modified servers', async () => {
+test('ControlEngine preview restart requires L2 proposal with env/cwd diff and rejects TOCTOU mutations on confirm', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ctrl-restart-'))
   const port = await getFreePort()
   const scriptPath = join(dir, 'server.mjs')
@@ -1485,9 +1715,11 @@ srv.listen(port, '127.0.0.1', () => {
   let confirmResult: Record<string, unknown> = {}
   let approvedRestart: Record<string, unknown> = {}
   let envChangedProposal: Record<string, unknown> = {}
+  let toctouConfirmResult: Record<string, unknown> = {}
   let portOpenBeforeConfirm = false
   let portOpenAfterConfirm = false
   let portOpenAfterEnvReject = false
+  let portOpenAfterToctouReject = false
   let hubRef: ReturnType<typeof openHub> | undefined
 
   const hub = openHub({
@@ -1523,13 +1755,23 @@ srv.listen(port, '127.0.0.1', () => {
           })) as Record<string, unknown>
 
           // 4. Modifying env in launch.json requires a new L2 proposal and keeps running server alive
-          writeLaunch({ CTRL_MARKER: 'modified' })
+          writeLaunch({ CTRL_MARKER: 'reviewed_env' })
           envChangedProposal = (await hubRef.control.preview(triggerId, {
             action: 'restart',
             project: 'ctrl-app',
             server: 'web',
           })) as Record<string, unknown>
           portOpenAfterEnvReject = await isPortOpen(port)
+
+          // 5. TOCTOU: mutate env AFTER proposal was created and BEFORE admin confirms -> must reject (409 CONFIG_CHANGED)
+          writeLaunch({ CTRL_MARKER: 'tampered_after_review' })
+          if (envChangedProposal.proposalId) {
+            toctouConfirmResult = (await hubRef.control.confirmProposal(
+              String(envChangedProposal.proposalId),
+              { login: 'admin', admin: true },
+            )) as Record<string, unknown>
+          }
+          portOpenAfterToctouReject = await isPortOpen(port)
         }
         return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'direct' as const }))
       },
@@ -1564,11 +1806,37 @@ srv.listen(port, '127.0.0.1', () => {
     assert.equal(portOpenAfterConfirm, true)
     assert.equal(approvedRestart.ok, true)
     assert.equal(envChangedProposal.status, 'proposal_created')
+
+    // Verify L2 proposal diff exposes cwd, port, and env for admin review
+    const diff = (
+      envChangedProposal.proposal as
+        | {
+            diff?: {
+              items?: Array<{ field: string; after?: string }>
+              after?: Record<string, unknown>
+            }
+          }
+        | undefined
+    )?.diff
+    assert.ok(diff?.items?.some((item) => item.field === 'cwd' && item.after === '.'))
+    assert.ok(
+      diff?.items?.some(
+        (item) => item.field === 'env' && item.after === 'CTRL_MARKER=reviewed_env',
+      ),
+    )
+    assert.deepEqual(diff?.after?.env, { CTRL_MARKER: 'reviewed_env' })
+    assert.equal(diff?.after?.cwd, '.')
+
     assert.equal(portOpenAfterEnvReject, true)
+    assert.equal(toctouConfirmResult.ok, false)
+    assert.equal(toctouConfirmResult.status, 409)
+    assert.equal(toctouConfirmResult.code, 'CONFIG_CHANGED')
+    assert.equal(portOpenAfterToctouReject, true)
+    assert.equal(await supervisor.isServerCommandApproved(dir, 'web'), false)
     assert.equal(
       supervisor
         .getLogs(dir, { server: 'web' })
-        .entries.some((e) => e.line.includes('CTRL_MARKER=modified')),
+        .entries.some((e) => e.line.includes('CTRL_MARKER=tampered_after_review')),
       false,
     )
   } finally {

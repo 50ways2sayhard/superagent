@@ -2,17 +2,20 @@
 // Spawns child processes in isolated process groups, runs loopback health checks,
 // buffers stdout/stderr/verify logs, and terminates all process groups cleanly on stop/close.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { open, stat, type FileHandle } from 'node:fs/promises'
+import { constants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
+  assertSafeLaunchConfigPath,
   detectLaunchServers,
   launchConfigPathFor,
   parseLaunchConfigText,
+  resolveConfinedCwd,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
   isAllowedConfiguredPreviewUrl,
+  previewCommandSignature,
   type DetectedLaunchServer,
   type LaunchConfigFile,
   type LaunchServerConfig,
@@ -85,15 +88,6 @@ export interface DevServerSupervisorOptions {
   onChange?: (workspaceRoot: string) => void
   now?: () => number
   stopGraceMs?: number
-}
-
-function commandSignature(
-  server: Pick<LaunchServerConfig, 'name' | 'cwd' | 'command' | 'env'>,
-): string {
-  const canonicalEnv = JSON.stringify(
-    Object.entries(server.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  )
-  return `${server.name}\0${server.cwd}\0${server.command}\0${canonicalEnv}`
 }
 
 async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): Promise<boolean> {
@@ -305,8 +299,38 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const configPath = launchConfigPathFor(root)
     const gen = ws.configGeneration
 
+    const safeCheck = await assertSafeLaunchConfigPath(root)
+    if (!safeCheck.ok) {
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
+      }
+      return {
+        hasLaunchConfig: true,
+        configPath: safeCheck.configPath,
+        config: null,
+        error: safeCheck.error,
+      }
+    }
+    if (!safeCheck.fileExists) {
+      if (ws.configGeneration === gen) {
+        ws.configCache = undefined
+      }
+      return { hasLaunchConfig: false, configPath, config: null }
+    }
+
     try {
-      const st = await stat(configPath, { bigint: true })
+      const st = await lstat(configPath, { bigint: true })
+      if (st.isSymbolicLink()) {
+        if (ws.configGeneration === gen) {
+          ws.configCache = undefined
+        }
+        return {
+          hasLaunchConfig: true,
+          configPath,
+          config: null,
+          error: '.superagent/launch.json must not be a symbolic link',
+        }
+      }
       if (
         ws.configGeneration === gen &&
         ws.configCache &&
@@ -335,11 +359,11 @@ export class DevServerSupervisor implements PreviewManagerPort {
 
     let fh: FileHandle | undefined
     try {
-      fh = await open(configPath, 'r')
+      fh = await open(configPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       const before = await fh.stat({ bigint: true })
       const rawText = await fh.readFile('utf8')
       const after = await fh.stat({ bigint: true })
-      const parsed = parseLaunchConfigText(rawText, root, configPath)
+      const parsed = await parseLaunchConfigText(rawText, root, configPath)
       if ('error' in parsed) {
         if (ws.configGeneration === gen) {
           ws.configCache = undefined
@@ -380,6 +404,14 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         return { hasLaunchConfig: false, configPath, config: null }
+      }
+      if (code === 'ELOOP') {
+        return {
+          hasLaunchConfig: true,
+          configPath,
+          config: null,
+          error: '.superagent/launch.json must not be a symbolic link',
+        }
       }
       return {
         hasLaunchConfig: true,
@@ -435,6 +467,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       cwd: cfg.cwd,
       port: cfg.port,
       url: cfg.url,
+      ...(cfg.env && Object.keys(cfg.env).length > 0 ? { env: { ...cfg.env } } : {}),
       readyPath: cfg.readyPath ?? '/',
       readyTimeoutMs: cfg.readyTimeoutMs ?? 30_000,
       status: rt?.status ?? 'stopped',
@@ -444,7 +477,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
       ...(rt?.exitCode !== undefined ? { exitCode: rt.exitCode } : {}),
       ...(rt?.signal !== undefined ? { signal: rt.signal } : {}),
       ...(rt?.lastError ? { lastError: rt.lastError } : {}),
-      approved: ws.approvedCommands.has(commandSignature(cfg)),
+      approved: ws.approvedCommands.has(previewCommandSignature(cfg)),
     }
   }
 
@@ -487,7 +520,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
     this.#invalidateWorkspaceCache(ws)
     if (opts?.approveCommands) {
       for (const s of written.config.servers) {
-        ws.approvedCommands.add(commandSignature(s))
+        ws.approvedCommands.add(previewCommandSignature(s))
       }
     }
     this.#appendLog(
@@ -505,7 +538,10 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const ws = this.#getWorkspace(root)
     const read = await this.#readConfigOrDefault(root)
     if (read.config) {
-      await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+      const written = await writeLaunchConfig(root, { ...read.config, autoVerify: enabled })
+      if (!written.ok) {
+        throw new Error(written.error)
+      }
       this.#invalidateWorkspaceCache(ws)
     }
     this.#emitChange(root)
@@ -518,13 +554,13 @@ export class DevServerSupervisor implements PreviewManagerPort {
     const read = await this.#readConfigOrDefault(root)
     const cfg = read.config?.servers.find((s) => s.name === serverName)
     if (!cfg) return false
-    return ws.approvedCommands.has(commandSignature(cfg))
+    return ws.approvedCommands.has(previewCommandSignature(cfg))
   }
 
   async startServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -543,8 +579,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
     if (!read.config) {
       return {
         ok: false,
-        status: 404,
-        code: 'NO_LAUNCH_CONFIG',
+        status: read.hasLaunchConfig ? 400 : 404,
+        code: read.hasLaunchConfig ? 'INVALID_LAUNCH_CONFIG' : 'NO_LAUNCH_CONFIG',
         error: read.error ?? 'No .superagent/launch.json found in workspace',
       }
     }
@@ -558,7 +594,16 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
-    const sig = commandSignature(cfg)
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
     if (opts?.approve) {
       ws.approvedCommands.add(sig)
     } else if (!ws.approvedCommands.has(sig)) {
@@ -580,7 +625,16 @@ export class DevServerSupervisor implements PreviewManagerPort {
       }
     }
 
-    const cwd = resolve(root, cfg.cwd)
+    const confinedCwd = await resolveConfinedCwd(root, cfg.cwd, { requireExisting: true })
+    if (!confinedCwd.ok) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_CWD',
+        error: `Server "${cfg.name}" cwd ${confinedCwd.error}`,
+      }
+    }
+    const cwd = confinedCwd.realCwd
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PORT: String(cfg.port),
@@ -723,7 +777,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
   async restartServer(
     workspaceRoot: string,
     serverName: string,
-    opts?: { approve?: boolean },
+    opts?: { approve?: boolean; expectedSignature?: string },
   ): Promise<
     | { ok: true; server: PreviewServerState; snapshot: PreviewWorkspaceSnapshot }
     | { ok: false; status: number; code: string; error: string }
@@ -742,8 +796,8 @@ export class DevServerSupervisor implements PreviewManagerPort {
     if (!read.config) {
       return {
         ok: false,
-        status: 404,
-        code: 'NO_LAUNCH_CONFIG',
+        status: read.hasLaunchConfig ? 400 : 404,
+        code: read.hasLaunchConfig ? 'INVALID_LAUNCH_CONFIG' : 'NO_LAUNCH_CONFIG',
         error: read.error ?? 'No .superagent/launch.json found in workspace',
       }
     }
@@ -756,7 +810,16 @@ export class DevServerSupervisor implements PreviewManagerPort {
         error: `Unknown server "${serverName}" in .superagent/launch.json`,
       }
     }
-    const sig = commandSignature(cfg)
+    const sig = previewCommandSignature(cfg)
+    if (opts?.expectedSignature !== undefined && sig !== opts.expectedSignature) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CONFIG_CHANGED',
+        error:
+          'Server configuration changed after approval proposal was created; please re-review and confirm the updated configuration',
+      }
+    }
     if (!opts?.approve && !ws.approvedCommands.has(sig)) {
       return {
         ok: false,

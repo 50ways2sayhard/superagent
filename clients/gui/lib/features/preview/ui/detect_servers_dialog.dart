@@ -1,9 +1,10 @@
-import 'package:flutter/semantics.dart' show SemanticsRole;
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 
@@ -15,25 +16,19 @@ Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
   BuildContext context, {
   required PreviewDetectResultView detection,
 }) async {
-  final outcome = await showFDialog<DetectServersDialogOutcome>(
+  final outcome = await showAppDialog<DetectServersDialogOutcome>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
+    builder: (dialogCtx) => SaDialog.custom(
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 280,
+        maxWidth: 460,
+        maxHeight: 620,
+      ),
+      semanticLabel: '确认写入开发服务配置',
       namesRoute: true,
-      label: '确认写入开发服务配置',
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 280,
-          maxWidth: 460,
-          maxHeight: 620,
-        ),
-        builder: (ctx, _) {
+      child: Builder(
+        builder: (ctx) {
           final tokens = ctx.visualTokens;
           final theme = ctx.theme;
           final servers = detection.suggestedConfig.servers;
@@ -175,31 +170,31 @@ Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
+                    SaButton.custom(
                       key: const Key('preview.detectDialog.cancel'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () =>
+                      onPressed: () =>
                           Navigator.of(ctx)
                               .pop(DetectServersDialogOutcome.cancel),
                       child: const Text('取消'),
                     ),
                     if (servers.isEmpty)
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.detectDialog.createLaunchJson'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(ctx)
+                        onPressed: () => Navigator.of(ctx)
                             .pop(DetectServersDialogOutcome.createEmptyAndOpen),
                         child: const Text('创建 .superagent/launch.json'),
                       )
                     else
-                      FButton(
+                      SaButton.custom(
                         key: const Key('preview.detectDialog.confirm'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () =>
+                        onPressed: () =>
                             Navigator.of(ctx)
                                 .pop(DetectServersDialogOutcome.saveDetected),
                         child: const Text('确认写入配置'),
@@ -216,31 +211,28 @@ Future<DetectServersDialogOutcome> showDetectServersConfirmDialog(
   return outcome ?? DetectServersDialogOutcome.cancel;
 }
 
-/// Explicit confirmation dialog before running a newly configured dev server
-/// command for the first time.
+/// Explicit confirmation dialog before running a newly configured or modified
+/// dev server command (for initial start or restart).
 Future<bool> showConfirmStartServerDialog(
   BuildContext context, {
   required PreviewServerStateView server,
+  bool isRestart = false,
 }) async {
-  final confirmed = await showFDialog<bool>(
+  final sortedEnv = server.env.entries.toList()
+    ..sort((a, b) => a.key.compareTo(b.key));
+  final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (dialogCtx, style, animation) => Semantics(
-      role: SemanticsRole.dialog,
-      container: true,
-      explicitChildNodes: true,
-      scopesRoute: true,
+    builder: (dialogCtx) => SaDialog.custom(
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 280,
+        maxWidth: 420,
+        maxHeight: 560,
+      ),
+      semanticLabel: isRestart ? '确认重启开发服务' : '确认启动开发服务',
       namesRoute: true,
-      label: '确认启动开发服务',
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 280,
-          maxWidth: 420,
-          maxHeight: 560,
-        ),
-        builder: (ctx, _) {
+      child: Builder(
+        builder: (ctx) {
           final tokens = ctx.visualTokens;
           final theme = ctx.theme;
           return SingleChildScrollView(
@@ -252,7 +244,9 @@ Future<bool> showConfirmStartServerDialog(
                 SemanticHeading(
                   level: 2,
                   child: Text(
-                    '首次启动开发服务「${server.name}」',
+                    isRestart
+                        ? '确认重启开发服务「${server.name}」'
+                        : '首次启动开发服务「${server.name}」',
                     style: theme.typography.body.md.copyWith(
                       fontWeight: FontWeight.w600,
                       color: tokens.textPrimary,
@@ -261,7 +255,9 @@ Future<bool> showConfirmStartServerDialog(
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Hub 将在工作区目录运行以下本地命令，并在停止或 Hub 关闭时自动回收整个进程组：',
+                  isRestart
+                      ? '该服务的命令或环境变量尚未确认或已变更。确认后 Hub 将重启该本地开发服务进程，并在停止或 Hub 关闭时自动回收整个进程组：'
+                      : 'Hub 将在工作区目录运行以下本地命令，并在停止或 Hub 关闭时自动回收整个进程组：',
                   style: theme.typography.body.xs.copyWith(
                     color: tokens.textSecondary,
                     height: 1.45,
@@ -295,6 +291,16 @@ Future<bool> showConfirmStartServerDialog(
                           color: tokens.textSecondary,
                         ),
                       ),
+                      if (sortedEnv.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '环境变量：${sortedEnv.map((e) => '${e.key}=${e.value}').join(', ')}',
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -304,20 +310,28 @@ Future<bool> showConfirmStartServerDialog(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FButton(
-                      key: const Key('preview.startConfirmDialog.cancel'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
+                    SaButton.custom(
+                      key: Key(
+                        isRestart
+                            ? 'preview.restartConfirmDialog.cancel'
+                            : 'preview.startConfirmDialog.cancel',
+                      ),
+                      variant: SaButtonVariant.outline,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(ctx).pop(false),
+                      onPressed: () => Navigator.of(ctx).pop(false),
                       child: const Text('取消'),
                     ),
-                    FButton(
-                      key: const Key('preview.startConfirmDialog.confirm'),
-                      size: FButtonSizeVariant.xs,
+                    SaButton.custom(
+                      key: Key(
+                        isRestart
+                            ? 'preview.restartConfirmDialog.confirm'
+                            : 'preview.startConfirmDialog.confirm',
+                      ),
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(ctx).pop(true),
-                      child: const Text('确认启动'),
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: Text(isRestart ? '确认重启' : '确认启动'),
                     ),
                   ],
                 ),

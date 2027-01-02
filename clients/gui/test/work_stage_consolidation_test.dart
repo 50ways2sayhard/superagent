@@ -191,10 +191,10 @@ void main() {
 
         final env = await _pumpWorkShell(tester, fake: fake);
 
-        // Single consolidated sidebar entry 'shell.nav.work' replaces separate Plans & Board.
+        // Split sidebar entries: Tasks ('shell.nav.work') and Plans ('shell.nav.plans').
         expect(find.byKey(const Key('shell.nav.work')), findsOneWidget);
         expect(find.byKey(const Key('shell.nav.board')), findsNothing);
-        expect(find.byKey(const Key('shell.nav.plans')), findsNothing);
+        expect(find.byKey(const Key('shell.nav.plans')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('shell.nav.work')));
         await tester.pumpAndSettle();
@@ -245,24 +245,33 @@ void main() {
           findsNothing,
         );
 
-        // Switch to Plans mode -> project scope preserved (only app plan visible).
-        await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+        // Switch to Plans nav -> project scope preserved (only app plan visible).
+        await tester.tap(find.byKey(const Key('shell.nav.plans')));
         await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(
           find.byKey(const Key('plans.item.app-oauth-plan')),
           findsOneWidget,
         );
         expect(find.byKey(const Key('plans.item.web-copy-plan')), findsNothing);
 
-        // Switch to Deps mode -> scope & search still preserved.
-        await tester.tap(find.byKey(const Key('shell.board.view.deps')));
+        // Plans has no inline deps/artifacts switcher anymore; Artifacts is top-level.
+        expect(find.byKey(const Key('shell.plans.view.deps')), findsNothing);
+        expect(
+          find.byKey(const Key('shell.plans.view.artifacts')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('shell.nav.artifacts')));
         await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.boardViewMode, 'deps');
+        expect(env.layoutCubit.state.section, NavSection.artifacts);
         expect(boardCubit.state.selectedProjectScope, 'app');
         expect(boardCubit.state.searchQuery, 'OAuth');
 
-        // Back to Kanban -> still filtered to T-app-1.
+        // Back to Tasks Kanban -> still filtered to T-app-1.
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
         await tester.pumpAndSettle();
         expect(
@@ -583,7 +592,7 @@ void main() {
           findsOneWidget,
         );
         expect(plansBloc.state.selectedPlanId, 10);
-        expect(env.layoutCubit.state.section, NavSection.work);
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(fake.calls.contains('deliverables:*'), isTrue);
         final quickSearchEditable = tester.widget<EditableText>(
           find.descendant(
@@ -601,7 +610,7 @@ void main() {
           findsNothing,
         );
         expect(plansBloc.state.selectedPlanId, 10);
-        expect(env.layoutCubit.state.section, NavSection.work);
+        expect(env.layoutCubit.state.section, NavSection.plans);
 
         // Open TicketInspectorPane in the unified Right Dock on narrow viewport.
         final ticketDetailBloc = env.shellContext.read<TicketDetailBloc>();
@@ -744,11 +753,10 @@ void main() {
           find.byKey(const Key('shell.quickSearch.overlay')),
           findsNothing,
         );
-        expect(env.layoutCubit.state.section, NavSection.work);
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(env.shellContext.read<PlansBloc>().state.selectedPlanId, 10);
 
-        // Switch Work to Deliverables ('artifacts'), open quick-search, type a query,
+        // Switch to Artifacts nav, open quick-search, type a query,
         // and confirm applyToWork to verify Deliverables searchFocusNode wiring.
         env.shellContext.read<PlansBloc>().add(const PlanCleared());
         env.layoutCubit.openWork(mode: 'artifacts');
@@ -776,7 +784,7 @@ void main() {
           find.byKey(const Key('shell.quickSearch.overlay')),
           findsNothing,
         );
-        expect(env.layoutCubit.state.boardViewMode, 'artifacts');
+        expect(env.layoutCubit.state.section, NavSection.artifacts);
         final artifactsEditable = tester.widget<EditableText>(
           find.descendant(
             of: find.byKey(const Key('shell.rightPanel.artifactsSearch')),
@@ -839,13 +847,13 @@ void main() {
         ];
         final env = await _pumpWorkShell(tester, fake: fake);
 
-        // 1. Persist boardViewMode == 'artifacts', then navigate to Workbench.
+        // 1. Navigate to Artifacts, then navigate to Workbench.
         env.layoutCubit.openWork(mode: 'artifacts');
         await tester.pumpAndSettle();
+        expect(env.layoutCubit.state.section, NavSection.artifacts);
         env.layoutCubit.selectSection(NavSection.workbench);
         await tester.pumpAndSettle();
         expect(env.layoutCubit.state.section, NavSection.workbench);
-        expect(env.layoutCubit.state.boardViewMode, 'artifacts');
 
         // Open quick-search from Workbench, type 'Spec', and invoke applyToWork.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -857,40 +865,52 @@ void main() {
           'Spec',
         );
         await tester.pumpAndSettle();
-        expect(find.text('在「产物库」中筛选「Spec」'), findsOneWidget);
+        expect(find.text('在「看板」中筛选「Spec」'), findsOneWidget);
         await tester.tap(
           find.byKey(const Key('shell.quickSearch.applyToWork')),
         );
         await tester.pumpAndSettle();
 
         expect(env.layoutCubit.state.section, NavSection.work);
-        expect(env.layoutCubit.state.boardViewMode, 'artifacts');
+        expect(
+          env.shellContext.read<TicketBoardCubit>().state.searchQuery,
+          'Spec',
+        );
+        final boardEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('shell.board.searchField')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(boardEditable.controller.text, 'Spec');
+        expect(boardEditable.focusNode.hasFocus, isTrue);
+
+        // 2. From Artifacts section, Quick Search routes query to artifactsSearch.
+        env.layoutCubit.selectSection(NavSection.artifacts);
+        await tester.pumpAndSettle();
+        expect(env.layoutCubit.state.section, NavSection.artifacts);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          'Spec',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('在「产物」中筛选「Spec」'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.quickSearch.applyToWork')),
+        );
+        await tester.pumpAndSettle();
         expect(
           env.shellContext.read<TicketBoardCubit>().state.artifactsSearchQuery,
           'Spec',
         );
-        expect(
-          env.shellContext.read<TicketBoardCubit>().state.searchQuery,
-          isEmpty,
-        );
-        final artifactsEditable = tester.widget<EditableText>(
-          find.descendant(
-            of: find.byKey(const Key('shell.rightPanel.artifactsSearch')),
-            matching: find.byType(EditableText),
-          ),
-        );
-        expect(artifactsEditable.controller.text, 'Spec');
-        expect(artifactsEditable.focusNode.hasFocus, isTrue);
 
-        // 2. Persist boardViewMode == 'plans', then navigate to Workbench.
-        env.layoutCubit.openWork(mode: 'plans');
+        // 3. From Plans, Quick Search routes query to plans.searchField.
+        env.layoutCubit.openPlans();
         await tester.pumpAndSettle();
-        env.layoutCubit.selectSection(NavSection.workbench);
-        await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.section, NavSection.workbench);
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
-
-        // Open quick-search from Workbench, type 'Rollout', and invoke applyToWork.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
@@ -906,13 +926,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(env.layoutCubit.state.section, NavSection.work);
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(env.shellContext.read<PlansBloc>().state.searchQuery, 'Rollout');
-        expect(
-          env.shellContext.read<TicketBoardCubit>().state.searchQuery,
-          isEmpty,
-        );
         final plansEditable = tester.widget<EditableText>(
           find.descendant(
             of: find.byKey(const Key('plans.searchField')),
@@ -1235,14 +1250,12 @@ void main() {
         await tester.pumpAndSettle();
         openTicketInRightPanel(env.shellContext, 'T-app-1');
         await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.section, NavSection.work);
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         expect(find.byKey(const Key('shell.ticketInspector')), findsOneWidget);
 
-        // Navigate away to Workbench (while persisted boardViewMode is still 'plans').
+        // Navigate away to Workbench.
         env.layoutCubit.selectSection(NavSection.workbench);
         await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
 
         // Opening a ticket from outside Work stays on Workbench and opens it in Right Dock.
         openTicketInRightPanel(env.shellContext, 'T-app-1');
@@ -1467,9 +1480,9 @@ void main() {
 
         // Switch to Plans -> all plans in 'app' appear, 'web' plan stays scoped out,
         // and plans.searchField is empty.
-        await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+        await tester.tap(find.byKey(const Key('shell.nav.plans')));
         await tester.pumpAndSettle();
-        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        expect(env.layoutCubit.state.section, NavSection.plans);
         final plansEditable = tester.widget<EditableText>(
           find.descendant(
             of: find.byKey(const Key('plans.searchField')),
@@ -1514,14 +1527,26 @@ void main() {
         );
         expect(find.byKey(const Key('plans.item.web-copy-plan')), findsNothing);
 
-        // Returning to List, Deps, and Kanban preserves board searchQuery and project scope.
-        for (final mode in const ['list', 'deps', 'kanban']) {
+        // Returning to Tasks List and Kanban preserves board searchQuery and project scope.
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        for (final mode in const ['list', 'kanban']) {
           await tester.tap(find.byKey(Key('shell.board.view.$mode')));
           await tester.pumpAndSettle();
           expect(env.layoutCubit.state.boardViewMode, mode);
           expect(boardCubit.state.selectedProjectScope, 'app');
           expect(boardCubit.state.searchQuery, 'zzz-no-match');
         }
+        // Switching to Artifacts also preserves board searchQuery and project scope.
+        await tester.tap(find.byKey(const Key('shell.nav.artifacts')));
+        await tester.pumpAndSettle();
+        expect(env.layoutCubit.state.section, NavSection.artifacts);
+        expect(boardCubit.state.selectedProjectScope, 'app');
+        expect(boardCubit.state.searchQuery, 'zzz-no-match');
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.board.card.T-app-1')), findsNothing);
       },
     );
@@ -1602,18 +1627,17 @@ void main() {
         final yOld = tester
             .getTopLeft(find.byKey(const Key('shell.board.list.row.T-old')))
             .dy;
-        final toggleFinder = find.byKey(
-          const Key('shell.board.list.archivedToggle'),
+        // No separate collapsible archived bar in the list.
+        expect(
+          find.byKey(const Key('shell.board.list.archivedToggle')),
+          findsNothing,
         );
-        expect(toggleFinder, findsOneWidget);
-        final yToggle = tester.getTopLeft(toggleFinder).dy;
 
-        // Active tickets sorted descending by timestamp; archived toggle at bottom.
+        // Active tickets sorted descending by timestamp.
         expect(yNew, lessThan(yMid));
         expect(yMid, lessThan(yOld));
-        expect(yOld, lessThan(yToggle));
 
-        // Archived tickets are collapsed by default.
+        // Archived tickets are hidden by default until toggled in Display Prefs.
         expect(
           find.byKey(const Key('shell.board.list.row.T-arc-new')),
           findsNothing,
@@ -1623,8 +1647,14 @@ void main() {
           findsNothing,
         );
 
-        // Expand archived section -> archived rows appear below toggle, descending.
-        await tester.tap(toggleFinder);
+        // Turn on 显示已归档 inside 显示偏好 popover -> archived rows appear below active rows, descending.
+        await tester.tap(
+          find.byKey(const Key('shell.board.viewOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
         await tester.pumpAndSettle();
 
         final yArcNew = tester
@@ -1633,18 +1663,22 @@ void main() {
         final yArcOld = tester
             .getTopLeft(find.byKey(const Key('shell.board.list.row.T-arc-old')))
             .dy;
-        expect(yToggle, lessThan(yArcNew));
+        expect(yOld, lessThan(yArcNew));
         expect(yArcNew, lessThan(yArcOld));
 
-        // Collapse again -> archived rows hidden.
-        await tester.tap(toggleFinder);
+        // Turn off again -> archived rows hidden.
+        await tester.tap(
+          find.byKey(const Key('shell.board.toggleShowArchived')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.board.list.row.T-arc-new')),
           findsNothing,
         );
 
-        // Explicit status:archived search auto-expands, clearing restores collapsed.
+        // Explicit status:archived search auto-shows archived rows, clearing restores hidden.
         await tester.enterText(
           find.byKey(const Key('shell.board.searchField')),
           'status:archived',
@@ -1672,7 +1706,6 @@ void main() {
           find.byKey(const Key('shell.board.list.row.T-arc-new')),
           findsNothing,
         );
-        expect(toggleFinder, findsOneWidget);
       },
     );
   });
