@@ -1,13 +1,18 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_material_theme.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/file_browser/ui/file_browser_tab.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
@@ -1341,6 +1346,667 @@ void main() {
           findsNothing,
         );
         expect(find.text('重试'), findsNothing);
+      },
+    );
+  });
+
+  group('file browser virtualization and rebuild isolation', () {
+    Finder mountedFileRowsFinder() => find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_FileBrowserFileRow',
+    );
+
+    Future<void> pumpStandaloneFileBrowser(
+      WidgetTester tester, {
+      required FakeTransport transport,
+      required Size viewportSize,
+      VoidCallback? onTabBuild,
+      VoidCallback? onTreePaneBuild,
+      VoidCallback? onDirRowBuild,
+    }) async {
+      tester.view.physicalSize = viewportSize;
+      tester.view.devicePixelRatio = 1.0;
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+      });
+
+      final connectedFuture = bloc.stream.firstWhere(
+        (s) => s.phase == HubConnectionPhase.connected,
+      );
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await tester.runAsync(() => connectedFuture);
+
+      final theme = systemCjkLightDesktopTheme;
+      await tester.pumpWidget(
+        BlocProvider<ConnectionBloc>.value(
+          value: bloc,
+          child: MaterialApp(
+            theme: buildAppMaterialTheme(theme),
+            home: MediaQuery(
+              data: MediaQueryData(size: viewportSize),
+              child: AppTheme(
+                data: theme,
+                child: Scaffold(
+                  body: FileBrowserTab(
+                    tab: const RightPanelTab(
+                      id: 'files-virt',
+                      kind: RightPanelTabKind.files,
+                      rootPath: projPath,
+                    ),
+                    isAdmin: true,
+                    isLoopbackHub: true,
+                    projects: const [projView],
+                    onTabBuild: onTabBuild,
+                    onTreePaneBuild: onTreePaneBuild,
+                    onDirRowBuild: onDirRowBuild,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'wide tree with multiple expanded directories (600+ entries) mounts only viewport rows',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        List<FsEntryView> makeFiles(String dir, String prefix, int count) =>
+            List.generate(
+              count,
+              (i) => FsEntryView(
+                name: '${prefix}_${i.toString().padLeft(3, '0')}.dart',
+                path: '$dir/${prefix}_${i.toString().padLeft(3, '0')}.dart',
+                kind: 'file',
+                sizeBytes: 128,
+              ),
+            );
+
+        fake.onListFsEntries = (path, showHidden) {
+          if (path == projPath) {
+            return const FsListingView(
+              path: projPath,
+              home: '/Users/alice',
+              parent: '/Users/alice/Documents/projects',
+              entries: [
+                FsEntryView(
+                  name: 'dir_a',
+                  path: '$projPath/dir_a',
+                  kind: 'dir',
+                ),
+                FsEntryView(
+                  name: 'dir_b',
+                  path: '$projPath/dir_b',
+                  kind: 'dir',
+                ),
+                FsEntryView(
+                  name: 'dir_c',
+                  path: '$projPath/dir_c',
+                  kind: 'dir',
+                ),
+              ],
+            );
+          }
+          if (path == '$projPath/dir_a') {
+            return FsListingView(
+              path: path,
+              home: '/Users/alice',
+              parent: projPath,
+              entries: makeFiles(path, 'a', 200),
+            );
+          }
+          if (path == '$projPath/dir_b') {
+            return FsListingView(
+              path: path,
+              home: '/Users/alice',
+              parent: projPath,
+              entries: makeFiles(path, 'b', 200),
+            );
+          }
+          if (path == '$projPath/dir_c') {
+            return FsListingView(
+              path: path,
+              home: '/Users/alice',
+              parent: projPath,
+              entries: makeFiles(path, 'c', 200),
+            );
+          }
+          return FsListingView(
+            path: path,
+            home: '/Users/alice',
+            parent: projPath,
+            entries: const [],
+          );
+        };
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+        );
+
+        // Expand in reverse order so all three directory headers are visible
+        // before their children push lower headers off-screen.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.dir_c')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.dir_b')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.dir_a')));
+        await tester.pumpAndSettle();
+
+        final treeFinder = find.byKey(const Key('shell.fileBrowser.tree'));
+        expect(treeFinder, findsOneWidget);
+        final listView = tester.widget<ListView>(treeFinder);
+        expect(listView.childrenDelegate.estimatedChildCount, 603);
+
+        // Mounted file rows must stay bounded to the viewport + cacheExtent,
+        // never scaling to all 600 expanded file entries.
+        final mountedFileRows = mountedFileRowsFinder().evaluate().length;
+        expect(mountedFileRows, greaterThan(0));
+        expect(mountedFileRows, lessThan(80));
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.a_000.dart')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.c_199.dart')),
+          findsNothing,
+        );
+
+        // Scrolling to the end mounts the trailing entry while keeping mounted
+        // row count bounded.
+        final scrollable = find.descendant(
+          of: treeFinder,
+          matching: find.byType(Scrollable),
+        );
+        final scrollState = tester.state<ScrollableState>(scrollable);
+        scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.c_199.dart')),
+          findsOneWidget,
+        );
+        expect(mountedFileRowsFinder().evaluate().length, lessThan(80));
+      },
+    );
+
+    testWidgets(
+      'narrow drill-down list with 500 entries mounts only visible rows until scrolled',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) => FsListingView(
+          path: projPath,
+          home: '/Users/alice',
+          parent: '/Users/alice/Documents/projects',
+          entries: List.generate(
+            500,
+            (i) => FsEntryView(
+              name: 'entry_${i.toString().padLeft(3, '0')}.txt',
+              path: '$projPath/entry_${i.toString().padLeft(3, '0')}.txt',
+              kind: 'file',
+              sizeBytes: 64,
+            ),
+          ),
+        );
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(400, 600),
+        );
+
+        final listFinder = find.byKey(const Key('shell.fileBrowser.list'));
+        expect(listFinder, findsOneWidget);
+        final listView = tester.widget<ListView>(listFinder);
+        expect(listView.childrenDelegate.estimatedChildCount, 500);
+
+        final initialMounted = mountedFileRowsFinder().evaluate().length;
+        expect(initialMounted, greaterThan(0));
+        expect(initialMounted, lessThan(80));
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.entry_000.txt')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.entry_499.txt')),
+          findsNothing,
+        );
+
+        final scrollable = find.descendant(
+          of: listFinder,
+          matching: find.byType(Scrollable),
+        );
+        final scrollState = tester.state<ScrollableState>(scrollable);
+        scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.entry_499.txt')),
+          findsOneWidget,
+        );
+        expect(mountedFileRowsFinder().evaluate().length, lessThan(80));
+      },
+    );
+
+    testWidgets(
+      'selecting files, loading preview, editing, toggling isDirty, and saving cause zero tree pane or dir row rebuilds',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) {
+          if (path == projPath) {
+            return const FsListingView(
+              path: projPath,
+              home: '/Users/alice',
+              parent: '/Users/alice/Documents/projects',
+              entries: [
+                FsEntryView(name: 'src', path: '$projPath/src', kind: 'dir'),
+                FsEntryView(
+                  name: 'README.md',
+                  path: '$projPath/README.md',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+                FsEntryView(
+                  name: 'notes.txt',
+                  path: '$projPath/notes.txt',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+              ],
+            );
+          }
+          return FsListingView(
+            path: path,
+            home: '/Users/alice',
+            parent: projPath,
+            entries: const [
+              FsEntryView(
+                name: 'app.dart',
+                path: '$projPath/src/app.dart',
+                kind: 'file',
+                sizeBytes: 32,
+              ),
+            ],
+          );
+        };
+        fake.filePreviews['$projPath/README.md'] = const FsFilePreviewView(
+          path: '$projPath/README.md',
+          name: 'README.md',
+          kind: 'text',
+          encoding: 'utf8',
+          sizeBytes: 12,
+          mtimeMs: 1000,
+          truncated: false,
+          content: 'hello\nworld\n',
+        );
+        fake.filePreviews['$projPath/notes.txt'] = const FsFilePreviewView(
+          path: '$projPath/notes.txt',
+          name: 'notes.txt',
+          kind: 'text',
+          encoding: 'utf8',
+          sizeBytes: 12,
+          mtimeMs: 1000,
+          truncated: false,
+          content: 'some notes\n',
+        );
+        var treePaneBuilds = 0;
+        var dirRowBuilds = 0;
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+          onTreePaneBuild: () => treePaneBuilds++,
+          onDirRowBuild: () => dirRowBuilds++,
+        );
+
+        // Expand src once so directory rows exist in the tree.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.src')));
+        await tester.pumpAndSettle();
+        expect(treePaneBuilds, greaterThan(0));
+        expect(dirRowBuilds, greaterThan(0));
+
+        // Reset counters before selection, preview, edit, isDirty, and save.
+        treePaneBuilds = 0;
+        dirRowBuilds = 0;
+
+        // 1. Select file and load preview.
+        await tester.tap(
+          find.byKey(const Key('shell.fileBrowser.file.README.md')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.fileBrowser.editButton')),
+          findsOneWidget,
+        );
+        expect(treePaneBuilds, 0);
+        expect(dirRowBuilds, 0);
+
+        // 2. Enter edit mode.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+        await tester.pumpAndSettle();
+        final editable = tester.state<EditableTextState>(
+          find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        );
+        expect(treePaneBuilds, 0);
+        expect(dirRowBuilds, 0);
+
+        // 3. Toggle isDirty false -> true, type more, revert true -> false,
+        //    then make dirty again.
+        const original = 'hello\nworld\n';
+        editable.updateEditingValue(
+          const TextEditingValue(
+            text: '${original}1',
+            selection: TextSelection.collapsed(offset: original.length + 1),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+          findsOneWidget,
+        );
+
+        editable.updateEditingValue(
+          const TextEditingValue(
+            text: original,
+            selection: TextSelection.collapsed(offset: original.length),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+          findsNothing,
+        );
+
+        const updated = 'HELLO\nWORLD\n';
+        editable.updateEditingValue(
+          const TextEditingValue(
+            text: updated,
+            selection: TextSelection.collapsed(offset: updated.length),
+          ),
+        );
+        await tester.pump();
+        expect(treePaneBuilds, 0);
+        expect(dirRowBuilds, 0);
+
+        // 4. Save edited file.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.saveEdit')));
+        await tester.pumpAndSettle();
+        expect(fake.writeFileCalls, hasLength(1));
+        expect(treePaneBuilds, 0);
+        expect(dirRowBuilds, 0);
+
+        // 5. Switch selection to another file.
+        await tester.tap(
+          find.byKey(const Key('shell.fileBrowser.file.notes.txt')),
+        );
+        await tester.pumpAndSettle();
+        expect(treePaneBuilds, 0);
+        expect(dirRowBuilds, 0);
+      },
+    );
+
+    testWidgets(
+      'expanded directories with identical subdirectory basenames do not collide in flattened tree',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) {
+          switch (path) {
+            case projPath:
+              return const FsListingView(
+                path: projPath,
+                home: '/Users/alice',
+                parent: '/Users/alice/Documents/projects',
+                entries: [
+                  FsEntryView(
+                    name: 'pkg_a',
+                    path: '$projPath/pkg_a',
+                    kind: 'dir',
+                  ),
+                  FsEntryView(
+                    name: 'pkg_b',
+                    path: '$projPath/pkg_b',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_a':
+              return const FsListingView(
+                path: '$projPath/pkg_a',
+                home: '/Users/alice',
+                parent: projPath,
+                entries: [
+                  FsEntryView(
+                    name: 'src',
+                    path: '$projPath/pkg_a/src',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_b':
+              return const FsListingView(
+                path: '$projPath/pkg_b',
+                home: '/Users/alice',
+                parent: projPath,
+                entries: [
+                  FsEntryView(
+                    name: 'src',
+                    path: '$projPath/pkg_b/src',
+                    kind: 'dir',
+                  ),
+                ],
+              );
+            case '$projPath/pkg_a/src':
+              return const FsListingView(
+                path: '$projPath/pkg_a/src',
+                home: '/Users/alice',
+                parent: '$projPath/pkg_a',
+                entries: [
+                  FsEntryView(
+                    name: 'a.dart',
+                    path: '$projPath/pkg_a/src/a.dart',
+                    kind: 'file',
+                    sizeBytes: 16,
+                  ),
+                ],
+              );
+            case '$projPath/pkg_b/src':
+              return const FsListingView(
+                path: '$projPath/pkg_b/src',
+                home: '/Users/alice',
+                parent: '$projPath/pkg_b',
+                entries: [
+                  FsEntryView(
+                    name: 'b.dart',
+                    path: '$projPath/pkg_b/src/b.dart',
+                    kind: 'file',
+                    sizeBytes: 16,
+                  ),
+                ],
+              );
+            default:
+              return FsListingView(
+                path: path,
+                home: '/Users/alice',
+                parent: projPath,
+                entries: const [],
+              );
+          }
+        };
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+        );
+
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.pkg_a')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.pkg_b')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final srcA = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/pkg_a/src'),
+        );
+        final srcB = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/pkg_b/src'),
+        );
+        expect(srcA, findsOneWidget);
+        expect(srcB, findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.fileBrowser.dir.src')),
+          findsNWidgets(2),
+        );
+
+        // Expand both same-named subdirectories independently.
+        await tester.tap(srcA);
+        await tester.pumpAndSettle();
+        await tester.tap(srcB);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(
+            const ValueKey<String>('tree-row:file:$projPath/pkg_a/src/a.dart'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>('tree-row:file:$projPath/pkg_b/src/b.dart'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'expanding a directory preserves element identity and keyboard focus on shifted file and dir rows below',
+      (tester) async {
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.onListFsEntries = (path, showHidden) {
+          if (path == projPath) {
+            return const FsListingView(
+              path: projPath,
+              home: '/Users/alice',
+              parent: '/Users/alice/Documents/projects',
+              entries: [
+                FsEntryView(
+                  name: 'alpha',
+                  path: '$projPath/alpha',
+                  kind: 'dir',
+                ),
+                FsEntryView(name: 'beta', path: '$projPath/beta', kind: 'dir'),
+                FsEntryView(
+                  name: 'tail.txt',
+                  path: '$projPath/tail.txt',
+                  kind: 'file',
+                  sizeBytes: 32,
+                ),
+              ],
+            );
+          }
+          if (path == '$projPath/alpha') {
+            return const FsListingView(
+              path: '$projPath/alpha',
+              home: '/Users/alice',
+              parent: projPath,
+              entries: [
+                FsEntryView(
+                  name: 'inserted_0.txt',
+                  path: '$projPath/alpha/inserted_0.txt',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+                FsEntryView(
+                  name: 'inserted_1.txt',
+                  path: '$projPath/alpha/inserted_1.txt',
+                  kind: 'file',
+                  sizeBytes: 12,
+                ),
+              ],
+            );
+          }
+          return FsListingView(
+            path: path,
+            home: '/Users/alice',
+            parent: projPath,
+            entries: const [],
+          );
+        };
+
+        await pumpStandaloneFileBrowser(
+          tester,
+          transport: fake,
+          viewportSize: const Size(760, 600),
+        );
+
+        final tailRowFinder = find.byKey(
+          const ValueKey<String>('tree-row:file:$projPath/tail.txt'),
+        );
+        final betaRowFinder = find.byKey(
+          const ValueKey<String>('tree-row:dir:$projPath/beta'),
+        );
+        final tailElementBefore = tester.element(tailRowFinder);
+        final betaElementBefore = tester.element(betaRowFinder);
+
+        // Request primary keyboard focus on the tail file row's FocusableInteractiveControl.
+        final tailFocusNode = Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const Key('shell.fileBrowser.file.tail.txt')),
+              matching: find.text('tail.txt'),
+            ),
+          ),
+        );
+        tailFocusNode.requestFocus();
+        await tester.pump();
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
+
+        // Expand `alpha` above `beta` and `tail.txt`, shifting both indices down by 2.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.alpha')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.fileBrowser.file.inserted_0.txt')),
+          findsOneWidget,
+        );
+        expect(
+          identical(tester.element(tailRowFinder), tailElementBefore),
+          isTrue,
+        );
+        expect(
+          identical(tester.element(betaRowFinder), betaElementBefore),
+          isTrue,
+        );
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
+
+        // Collapse `alpha` again and verify identity + focus remain intact.
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.dir.alpha')));
+        await tester.pumpAndSettle();
+
+        expect(
+          identical(tester.element(tailRowFinder), tailElementBefore),
+          isTrue,
+        );
+        expect(
+          identical(tester.element(betaRowFinder), betaElementBefore),
+          isTrue,
+        );
+        expect(tailFocusNode.hasPrimaryFocus, isTrue);
       },
     );
   });

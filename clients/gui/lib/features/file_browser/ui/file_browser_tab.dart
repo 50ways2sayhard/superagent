@@ -60,6 +60,10 @@ class FileBrowserTab extends StatefulWidget {
   final Duration? autoSaveDebounceDuration;
   @visibleForTesting
   final VoidCallback? onTabBuild;
+  @visibleForTesting
+  final VoidCallback? onTreePaneBuild;
+  @visibleForTesting
+  final VoidCallback? onDirRowBuild;
 
   const FileBrowserTab({
     super.key,
@@ -75,6 +79,8 @@ class FileBrowserTab extends StatefulWidget {
     this.externalEditor = const PlatformExternalEditorPort(),
     @visibleForTesting this.autoSaveDebounceDuration,
     @visibleForTesting this.onTabBuild,
+    @visibleForTesting this.onTreePaneBuild,
+    @visibleForTesting this.onDirRowBuild,
   });
 
   @override
@@ -101,6 +107,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<bool> _hasSearchQueryNotifier = ValueNotifier<bool>(
+    false,
+  );
   final TextEditingController _editorController = TextEditingController();
   final ValueNotifier<int> _editorLineCount = ValueNotifier<int>(1);
   String _lastEditorText = '';
@@ -112,6 +121,21 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   (String, int)? _pendingPreviewRequest;
   (String, int)? _declinedPreviewRequest;
   String? _pendingRootNavigation;
+
+  String? _cachedTreeDir;
+  Map<String, FsListingView>? _cachedTreeListings;
+  Set<String>? _cachedTreeLoadingDirs;
+  Map<String, FileBrowserError>? _cachedTreeDirErrors;
+  Set<String>? _cachedTreeExpanded;
+  List<_TreeRowItem> _cachedTreeRows = const [];
+  Map<Key, int> _cachedTreeRowIndexByKey = const {};
+
+  void _syncHasSearchQuery() {
+    final hasQuery = _hasSearchQuery;
+    if (_hasSearchQueryNotifier.value != hasQuery) {
+      _hasSearchQueryNotifier.value = hasQuery;
+    }
+  }
 
   void _handleEditorTextChanged() {
     final text = _editorController.text;
@@ -161,6 +185,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   @override
   void initState() {
     super.initState();
+    _searchController.addListener(_syncHasSearchQuery);
     _editorController.addListener(_handleEditorTextChanged);
     _editorScrollController.addListener(_syncGutterScroll);
     _cubit = FileBrowserCubit(
@@ -276,9 +301,11 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   void dispose() {
     _scrollRequestSeq++;
     _mountedCodeLines.clear();
+    _searchController.removeListener(_syncHasSearchQuery);
     _editorController.removeListener(_handleEditorTextChanged);
     _editorScrollController.removeListener(_syncGutterScroll);
     _searchController.dispose();
+    _hasSearchQueryNotifier.dispose();
     _editorController.dispose();
     _editorLineCount.dispose();
     _editorFocusNode.dispose();
@@ -627,10 +654,47 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   // ---------- build ----------
 
+  bool _shouldRebuildNavBar(FileBrowserState prev, FileBrowserState curr) {
+    return prev.currentDir != curr.currentDir ||
+        prev.effectiveParent != curr.effectiveParent ||
+        prev.showHidden != curr.showHidden ||
+        prev.rootBoundary != curr.rootBoundary ||
+        prev.browsingHome != curr.browsingHome;
+  }
+
+  bool _shouldRebuildDirectoryOrSearch(
+    FileBrowserState prev,
+    FileBrowserState curr,
+  ) {
+    return prev.currentDir != curr.currentDir ||
+        prev.listings != curr.listings ||
+        prev.loadingDirs != curr.loadingDirs ||
+        prev.dirErrors != curr.dirErrors ||
+        prev.expanded != curr.expanded ||
+        prev.rootBoundary != curr.rootBoundary ||
+        prev.searchResults != curr.searchResults ||
+        prev.searching != curr.searching ||
+        prev.searchError != curr.searchError ||
+        prev.narrowViewingSearch != curr.narrowViewingSearch;
+  }
+
+  bool _shouldRebuildPreviewPane(FileBrowserState prev, FileBrowserState curr) {
+    return prev.selectedFilePath != curr.selectedFilePath ||
+        prev.preview != curr.preview ||
+        prev.previewLoading != curr.previewLoading ||
+        prev.previewError != curr.previewError ||
+        prev.isEditing != curr.isEditing ||
+        prev.isDirty != curr.isDirty ||
+        prev.autoSaveEnabled != curr.autoSaveEnabled ||
+        prev.saving != curr.saving ||
+        prev.hasConflict != curr.hasConflict ||
+        prev.saveError != curr.saveError;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return BlocConsumer<FileBrowserCubit, FileBrowserState>(
+    return BlocListener<FileBrowserCubit, FileBrowserState>(
       bloc: _cubit,
       listenWhen: (prev, curr) =>
           prev.currentDir != curr.currentDir ||
@@ -643,67 +707,140 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           _scheduleScrollToHighlight();
         }
       },
-      buildWhen: (prev, curr) {
-        if (prev.isDirty != curr.isDirty) return true;
-        return prev.copyWith(
-              draftContent: curr.draftContent,
-              clearDraftContent: curr.draftContent == null,
-            ) !=
-            curr;
-      },
-      builder: (context, state) {
-        widget.onTabBuild?.call();
-        if (state.currentDir == null) {
-          return _buildEmptyState(theme);
-        }
-        return Material(
-          type: MaterialType.transparency,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildNavBar(theme, state),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final wide = constraints.maxWidth >= 540;
-                    if (wide) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SizedBox(
-                            width: 210,
-                            child: _hasSearchQuery
-                                ? _buildSearchResults(theme, state)
-                                : _buildTreePane(theme, state),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: context.visualTokens.hairline,
-                          ),
-                          Expanded(child: _buildPreviewPane(theme, state)),
-                        ],
-                      );
-                    }
-                    // Narrow: drill-down.
-                    if (state.narrowViewingSearch && _hasSearchQuery) {
-                      return _buildSearchResults(theme, state);
-                    }
-                    if (state.selectedFilePath != null) {
-                      return _buildPreviewPane(
-                        theme,
-                        state,
-                        showBackButton: true,
-                      );
-                    }
-                    return _buildDrillDownList(theme, state);
-                  },
+      child: BlocSelector<FileBrowserCubit, FileBrowserState, bool>(
+        bloc: _cubit,
+        selector: (state) => state.currentDir == null,
+        builder: (context, isEmpty) {
+          if (isEmpty) {
+            widget.onTabBuild?.call();
+            return _buildEmptyState(theme);
+          }
+          return Material(
+            type: MaterialType.transparency,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                BlocBuilder<FileBrowserCubit, FileBrowserState>(
+                  bloc: _cubit,
+                  buildWhen: _shouldRebuildNavBar,
+                  builder: (context, state) => _buildNavBar(theme, state),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final wide = constraints.maxWidth >= 540;
+                      if (wide) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              width: 210,
+                              child: ValueListenableBuilder<bool>(
+                                valueListenable: _hasSearchQueryNotifier,
+                                builder: (context, hasSearchQuery, _) {
+                                  return BlocBuilder<
+                                    FileBrowserCubit,
+                                    FileBrowserState
+                                  >(
+                                    bloc: _cubit,
+                                    buildWhen: _shouldRebuildDirectoryOrSearch,
+                                    builder: (context, state) => hasSearchQuery
+                                        ? _buildSearchResults(theme, state)
+                                        : _buildTreePane(theme, state),
+                                  );
+                                },
+                              ),
+                            ),
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: context.visualTokens.hairline,
+                            ),
+                            Expanded(
+                              child:
+                                  BlocBuilder<
+                                    FileBrowserCubit,
+                                    FileBrowserState
+                                  >(
+                                    bloc: _cubit,
+                                    buildWhen: _shouldRebuildPreviewPane,
+                                    builder: (context, state) {
+                                      widget.onTabBuild?.call();
+                                      return _buildPreviewPane(theme, state);
+                                    },
+                                  ),
+                            ),
+                          ],
+                        );
+                      }
+                      // Narrow: drill-down.
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: _hasSearchQueryNotifier,
+                        builder: (context, hasSearchQuery, _) {
+                          return BlocSelector<
+                            FileBrowserCubit,
+                            FileBrowserState,
+                            ({bool narrowViewingSearch, bool hasSelectedFile})
+                          >(
+                            bloc: _cubit,
+                            selector: (state) => (
+                              narrowViewingSearch: state.narrowViewingSearch,
+                              hasSelectedFile: state.selectedFilePath != null,
+                            ),
+                            builder: (context, mode) {
+                              if (mode.narrowViewingSearch && hasSearchQuery) {
+                                return BlocBuilder<
+                                  FileBrowserCubit,
+                                  FileBrowserState
+                                >(
+                                  key: const ValueKey('narrow.search'),
+                                  bloc: _cubit,
+                                  buildWhen: _shouldRebuildDirectoryOrSearch,
+                                  builder: (context, state) =>
+                                      _buildSearchResults(theme, state),
+                                );
+                              }
+                              if (mode.hasSelectedFile) {
+                                return BlocBuilder<
+                                  FileBrowserCubit,
+                                  FileBrowserState
+                                >(
+                                  key: const ValueKey('narrow.preview'),
+                                  bloc: _cubit,
+                                  buildWhen: _shouldRebuildPreviewPane,
+                                  builder: (context, state) {
+                                    widget.onTabBuild?.call();
+                                    return _buildPreviewPane(
+                                      theme,
+                                      state,
+                                      showBackButton: true,
+                                    );
+                                  },
+                                );
+                              }
+                              return BlocBuilder<
+                                FileBrowserCubit,
+                                FileBrowserState
+                              >(
+                                key: const ValueKey('narrow.list'),
+                                bloc: _cubit,
+                                buildWhen: _shouldRebuildDirectoryOrSearch,
+                                builder: (context, state) => hasSearchQuery
+                                    ? _buildSearchResults(theme, state)
+                                    : _buildDrillDownList(theme, state),
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1027,61 +1164,115 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   // ---------- tree pane (wide) ----------
 
-  Widget _buildTreePane(AppThemeData theme, FileBrowserState state) {
-    final dir = state.currentDir!;
-    final children = <Widget>[..._buildDirRows(theme, state, dir, 0)];
-    return ListView(
-      key: const Key('shell.fileBrowser.tree'),
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      children: children,
-    );
+  List<_TreeRowItem> _flattenedTreeRows(FileBrowserState state) {
+    final dir = state.currentDir;
+    if (dir == null) return const [];
+    if (_cachedTreeDir == dir &&
+        identical(_cachedTreeListings, state.listings) &&
+        identical(_cachedTreeLoadingDirs, state.loadingDirs) &&
+        identical(_cachedTreeDirErrors, state.dirErrors) &&
+        identical(_cachedTreeExpanded, state.expanded)) {
+      return _cachedTreeRows;
+    }
+    final rows = <_TreeRowItem>[];
+    _appendFlattenedDirRows(rows, state, dir, 0);
+    _cachedTreeDir = dir;
+    _cachedTreeListings = state.listings;
+    _cachedTreeLoadingDirs = state.loadingDirs;
+    _cachedTreeDirErrors = state.dirErrors;
+    _cachedTreeExpanded = state.expanded;
+    _cachedTreeRows = rows;
+    _cachedTreeRowIndexByKey = <Key, int>{
+      for (var i = 0; i < rows.length; i++) rows[i].rowKey: i,
+    };
+    return rows;
   }
 
-  List<Widget> _buildDirRows(
-    AppThemeData theme,
+  void _appendFlattenedDirRows(
+    List<_TreeRowItem> out,
     FileBrowserState state,
     String dir,
     int depth,
   ) {
-    if (depth > 8) return const [];
+    if (depth > 8) return;
     final listing = state.listings[dir];
     if (listing == null) {
       if (state.loadingDirs.contains(dir)) {
-        return [
-          Padding(
-            padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6, bottom: 6),
-            child: SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          ),
-        ];
+        out.add(_TreeLoadingRow(dir, depth));
+        return;
       }
       final err = state.dirErrors[dir];
       if (err != null) {
-        return [
-          Padding(
-            padding: EdgeInsets.only(
-              left: 8.0 + depth * 12,
-              top: 6,
-              right: 8,
-              bottom: 6,
-            ),
-            child: _FileBrowserInlineError(
-              error: err,
-              compact: true,
-              retryButtonKey: Key('shell.fileBrowser.retryDir.$dir'),
-              onRetry: () => unawaited(_cubit.loadDir(dir, force: true)),
+        out.add(_TreeErrorRow(dir, err, depth));
+        return;
+      }
+      out.add(_TreePlaceholderLoadingRow(dir, depth));
+      return;
+    }
+    for (final entry in listing.entries) {
+      if (entry.isDir) {
+        final expanded = state.expanded.contains(entry.path);
+        out.add(_TreeDirRow(entry, depth, expanded));
+        if (expanded) {
+          _appendFlattenedDirRows(out, state, entry.path, depth + 1);
+        }
+      } else {
+        out.add(_TreeFileRow(entry, depth));
+      }
+    }
+    if (listing.entries.isEmpty) {
+      out.add(_TreeEmptyDirRow(dir, depth));
+    }
+    if (listing.truncated) {
+      out.add(_TreeTruncatedRow(dir, depth));
+    }
+  }
+
+  Widget _buildTreePane(AppThemeData theme, FileBrowserState state) {
+    widget.onTreePaneBuild?.call();
+    final rows = _flattenedTreeRows(state);
+    final indexByKey = _cachedTreeRowIndexByKey;
+    return ListView.builder(
+      key: const Key('shell.fileBrowser.tree'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      itemCount: rows.length,
+      findChildIndexCallback: (key) => indexByKey[key],
+      itemBuilder: (context, index) => _buildTreeRow(theme, rows[index]),
+    );
+  }
+
+  Widget _buildTreeRow(AppThemeData theme, _TreeRowItem row) {
+    final Widget child;
+    switch (row) {
+      case _TreeLoadingRow(:final depth):
+        child = Padding(
+          padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6, bottom: 6),
+          child: SizedBox(
+            width: 12,
+            height: 12,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: theme.colors.mutedForeground,
             ),
           ),
-        ];
-      }
-      return [
-        Padding(
+        );
+      case _TreeErrorRow(:final dir, :final error, :final depth):
+        child = Padding(
+          padding: EdgeInsets.only(
+            left: 8.0 + depth * 12,
+            top: 6,
+            right: 8,
+            bottom: 6,
+          ),
+          child: _FileBrowserInlineError(
+            error: error,
+            compact: true,
+            retryButtonKey: Key('shell.fileBrowser.retryDir.$dir'),
+            onRetry: () => unawaited(_cubit.loadDir(dir, force: true)),
+          ),
+        );
+      case _TreePlaceholderLoadingRow(:final depth):
+        child = Padding(
           padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6),
           child: Text(
             '加载中…',
@@ -1089,82 +1280,58 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               color: theme.colors.mutedForeground,
             ),
           ),
-        ),
-      ];
-    }
-    final rows = <Widget>[];
-    for (final entry in listing.entries) {
-      if (entry.isDir) {
-        final expanded = state.expanded.contains(entry.path);
-        rows.add(
-          Column(
-            key: ValueKey('dir-node:${entry.path}'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FocusableInteractiveControl(
-                key: Key('shell.fileBrowser.dir.${entry.name}'),
-                button: true,
-                expanded: expanded,
-                semanticLabel: entry.name,
-                onTap: () => _cubit.toggleExpand(entry.path),
-                builder: (context, hovered, _) => Container(
-                  color: hovered ? context.visualTokens.hover : null,
-                  padding: EdgeInsets.only(
-                    left: 6.0 + depth * 12,
-                    top: 4,
-                    bottom: 4,
-                    right: 6,
-                  ),
-                  child: Row(
-                    children: [
-                      AnimatedDisclosureChevron(
-                        expanded: expanded,
-                        size: 11,
-                        color: theme.colors.mutedForeground,
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        expanded ? LucideIcons.folderOpen : LucideIcons.folder,
-                        size: 13,
-                        color: theme.colors.primary,
-                      ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          entry.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs,
-                        ),
-                      ),
-                      if (entry.isGit)
-                        Icon(
-                          LucideIcons.gitBranch,
-                          size: 10,
-                          color: theme.colors.mutedForeground,
-                        ),
-                    ],
+        );
+      case _TreeDirRow(:final entry, :final depth, :final expanded):
+        widget.onDirRowBuild?.call();
+        child = FocusableInteractiveControl(
+          key: Key('shell.fileBrowser.dir.${entry.name}'),
+          button: true,
+          expanded: expanded,
+          semanticLabel: entry.name,
+          onTap: () => _cubit.toggleExpand(entry.path),
+          builder: (context, hovered, _) => Container(
+            color: hovered ? context.visualTokens.hover : null,
+            padding: EdgeInsets.only(
+              left: 6.0 + depth * 12,
+              top: 4,
+              bottom: 4,
+              right: 6,
+            ),
+            child: Row(
+              children: [
+                AnimatedDisclosureChevron(
+                  expanded: expanded,
+                  size: 11,
+                  color: theme.colors.mutedForeground,
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  expanded ? LucideIcons.folderOpen : LucideIcons.folder,
+                  size: 13,
+                  color: theme.colors.primary,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    entry.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs,
                   ),
                 ),
-              ),
-              AnimatedDisclosure(
-                expanded: expanded,
-                builder: (_) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: _buildDirRows(theme, state, entry.path, depth + 1),
-                ),
-              ),
-            ],
+                if (entry.isGit)
+                  Icon(
+                    LucideIcons.gitBranch,
+                    size: 10,
+                    color: theme.colors.mutedForeground,
+                  ),
+              ],
+            ),
           ),
         );
-      } else {
-        rows.add(_buildFileRow(theme, state, entry, depth));
-      }
-    }
-    if (listing.entries.isEmpty) {
-      rows.add(
-        Padding(
+      case _TreeFileRow(:final entry, :final depth):
+        child = _buildFileRow(entry, depth);
+      case _TreeEmptyDirRow(:final depth):
+        child = Padding(
           padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6),
           child: Text(
             '空目录',
@@ -1172,12 +1339,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               color: theme.colors.mutedForeground,
             ),
           ),
-        ),
-      );
-    }
-    if (listing.truncated) {
-      rows.add(
-        Padding(
+        );
+      case _TreeTruncatedRow(:final depth):
+        child = Padding(
           padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 4, bottom: 4),
           child: Text(
             '条目过多，仅显示前 500 项',
@@ -1186,10 +1350,9 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
               fontStyle: FontStyle.italic,
             ),
           ),
-        ),
-      );
+        );
     }
-    return rows;
+    return KeyedSubtree(key: row.rowKey, child: child);
   }
 
   List<SaMenuEntry> _buildFileActionMenuEntries(FsEntryView entry) {
@@ -1241,26 +1404,24 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     ];
   }
 
-  Widget _buildFileRow(
-    AppThemeData theme,
-    FileBrowserState state,
-    FsEntryView entry,
-    int depth,
-  ) {
-    final selected = state.selectedFilePath == entry.path;
-    return _FileBrowserFileRow(
-      entry: entry,
-      selected: selected,
-      iconSize: 13,
-      iconGap: 5,
-      rowPadding: EdgeInsets.only(
-        left: 17.0 + depth * 12,
-        top: 4,
-        bottom: 4,
-        right: 4,
+  Widget _buildFileRow(FsEntryView entry, int depth) {
+    return BlocSelector<FileBrowserCubit, FileBrowserState, bool>(
+      bloc: _cubit,
+      selector: (state) => state.selectedFilePath == entry.path,
+      builder: (context, selected) => _FileBrowserFileRow(
+        entry: entry,
+        selected: selected,
+        iconSize: 13,
+        iconGap: 5,
+        rowPadding: EdgeInsets.only(
+          left: 17.0 + depth * 12,
+          top: 4,
+          bottom: 4,
+          right: 4,
+        ),
+        onOpen: () => _openPreview(entry.path),
+        menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
       ),
-      onOpen: () => _openPreview(entry.path),
-      menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
     );
   }
 
@@ -1298,110 +1459,180 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         ),
       );
     }
-    final rows = <Widget>[
-      if (effectiveParent != null)
-        FocusableInteractiveControl(
-          key: const Key('shell.fileBrowser.parentRow'),
-          button: true,
-          semanticLabel: '返回上一级目录',
-          onTap: () => _navigateTo(effectiveParent),
-          builder: (context, hovered, _) => Container(
-            color: hovered ? context.visualTokens.hover : null,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-            child: Row(
-              children: [
-                Icon(
-                  LucideIcons.cornerLeftUp,
-                  size: 13,
-                  color: theme.colors.mutedForeground,
-                ),
-                const SizedBox(width: 6),
-                Text('.. 上一级', style: theme.typography.body.xs),
-              ],
-            ),
-          ),
-        ),
-      for (final entry in listing.entries)
-        if (entry.isDir)
-          FocusableInteractiveControl(
-            key: Key('shell.fileBrowser.dir.${entry.name}'),
-            button: true,
-            semanticLabel: '进入目录 ${entry.name}',
-            onTap: () => _navigateTo(entry.path),
-            builder: (context, hovered, _) => Container(
-              color: hovered ? context.visualTokens.hover : null,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-              child: Row(
-                children: [
-                  Icon(
-                    LucideIcons.folder,
-                    size: 14,
-                    color: theme.colors.primary,
+    final hasParent = effectiveParent != null;
+    final entries = listing.entries;
+    final entryCount = entries.length;
+    final hasEmpty = entryCount == 0;
+    final hasTruncated = listing.truncated;
+    final itemCount =
+        (hasParent ? 1 : 0) +
+        entryCount +
+        (hasEmpty ? 1 : 0) +
+        (hasTruncated ? 1 : 0);
+    final indexByKey = <Key, int>{};
+    var keyIndex = 0;
+    if (hasParent) {
+      indexByKey[const ValueKey<String>('list-row:parent')] = keyIndex++;
+    }
+    for (final entry in entries) {
+      indexByKey[ValueKey<String>(
+            entry.isDir
+                ? 'list-row:dir:${entry.path}'
+                : 'list-row:file:${entry.path}',
+          )] =
+          keyIndex++;
+    }
+    if (hasEmpty) {
+      indexByKey[ValueKey<String>('list-row:empty:$dir')] = keyIndex++;
+    }
+    if (hasTruncated) {
+      indexByKey[ValueKey<String>('list-row:truncated:$dir')] = keyIndex++;
+    }
+
+    return ListView.builder(
+      key: const Key('shell.fileBrowser.list'),
+      itemCount: itemCount,
+      findChildIndexCallback: (key) => indexByKey[key],
+      itemBuilder: (context, index) {
+        var cursor = index;
+        if (hasParent) {
+          if (cursor == 0) {
+            return KeyedSubtree(
+              key: const ValueKey<String>('list-row:parent'),
+              child: FocusableInteractiveControl(
+                key: const Key('shell.fileBrowser.parentRow'),
+                button: true,
+                semanticLabel: '返回上一级目录',
+                onTap: () => _navigateTo(effectiveParent),
+                builder: (context, hovered, _) => Container(
+                  color: hovered ? context.visualTokens.hover : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      entry.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs,
-                    ),
-                  ),
-                  if (entry.isGit)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: Icon(
-                        LucideIcons.gitBranch,
-                        size: 10,
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.cornerLeftUp,
+                        size: 13,
                         color: theme.colors.mutedForeground,
                       ),
-                    ),
-                  Icon(
-                    LucideIcons.chevronRight,
-                    size: 12,
-                    color: theme.colors.mutedForeground,
+                      const SizedBox(width: 6),
+                      Text('.. 上一级', style: theme.typography.body.xs),
+                    ],
                   ),
-                ],
+                ),
+              ),
+            );
+          }
+          cursor--;
+        }
+        if (cursor < entryCount) {
+          final entry = entries[cursor];
+          if (entry.isDir) {
+            return KeyedSubtree(
+              key: ValueKey<String>('list-row:dir:${entry.path}'),
+              child: FocusableInteractiveControl(
+                key: Key('shell.fileBrowser.dir.${entry.name}'),
+                button: true,
+                semanticLabel: '进入目录 ${entry.name}',
+                onTap: () => _navigateTo(entry.path),
+                builder: (context, hovered, _) => Container(
+                  color: hovered ? context.visualTokens.hover : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        LucideIcons.folder,
+                        size: 14,
+                        color: theme.colors.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          entry.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs,
+                        ),
+                      ),
+                      if (entry.isGit)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Icon(
+                            LucideIcons.gitBranch,
+                            size: 10,
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 12,
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+          return KeyedSubtree(
+            key: ValueKey<String>('list-row:file:${entry.path}'),
+            child: BlocSelector<FileBrowserCubit, FileBrowserState, bool>(
+              bloc: _cubit,
+              selector: (s) => s.selectedFilePath == entry.path,
+              builder: (context, selected) => _FileBrowserFileRow(
+                entry: entry,
+                selected: selected,
+                iconSize: 14,
+                iconGap: 6,
+                rowPadding: const EdgeInsets.only(
+                  left: 8,
+                  top: 7,
+                  bottom: 7,
+                  right: 4,
+                ),
+                onOpen: () => _openPreview(entry.path),
+                menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
               ),
             ),
-          )
-        else
-          _FileBrowserFileRow(
-            entry: entry,
-            selected: state.selectedFilePath == entry.path,
-            iconSize: 14,
-            iconGap: 6,
-            rowPadding: const EdgeInsets.only(
-              left: 8,
-              top: 7,
-              bottom: 7,
-              right: 4,
-            ),
-            onOpen: () => _openPreview(entry.path),
-            menuEntriesBuilder: () => _buildFileActionMenuEntries(entry),
-          ),
-      if (listing.entries.isEmpty)
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            '空目录',
-            style: theme.typography.body.xs.copyWith(
-              color: theme.colors.mutedForeground,
-            ),
-          ),
-        ),
-      if (listing.truncated)
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Text(
-            '条目过多，仅显示前 500 项',
-            style: theme.typography.body.xs.copyWith(
-              color: theme.colors.mutedForeground,
-              fontStyle: FontStyle.italic,
+          );
+        }
+        cursor -= entryCount;
+        if (hasEmpty) {
+          if (cursor == 0) {
+            return KeyedSubtree(
+              key: ValueKey<String>('list-row:empty:$dir'),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  '空目录',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ),
+            );
+          }
+          cursor--;
+        }
+        return KeyedSubtree(
+          key: ValueKey<String>('list-row:truncated:$dir'),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              '条目过多，仅显示前 500 项',
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+                fontStyle: FontStyle.italic,
+              ),
             ),
           ),
-        ),
-    ];
-    return ListView(key: const Key('shell.fileBrowser.list'), children: rows);
+        );
+      },
+    );
   }
 
   Widget _buildSearchResults(AppThemeData theme, FileBrowserState state) {
@@ -1425,56 +1656,70 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         ),
       );
     }
-    return ListView(
+    final results = state.searchResults;
+    final indexByKey = <Key, int>{
+      for (var i = 0; i < results.length; i++)
+        ValueKey<String>('search-row:${results[i].path}'): i,
+    };
+    return ListView.builder(
       key: const Key('shell.fileBrowser.searchResults'),
-      children: [
-        for (final m in state.searchResults)
-          FocusableInteractiveControl(
-            key: Key('shell.fileBrowser.searchHit.${m.relativePath}'),
-            button: true,
-            selected: state.selectedFilePath == m.path,
-            semanticLabel: '${m.name} (${m.relativePath})',
-            onTap: () => _openPreview(m.path),
-            builder: (context, hovered, _) => Container(
-              color: state.selectedFilePath == m.path
-                  ? theme.colors.secondary
-                  : hovered
-                  ? context.visualTokens.hover
-                  : null,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                children: [
-                  FileTypeIcon(
-                    fileName: m.name,
-                    size: 13,
-                    fallbackColor: theme.colors.mutedForeground,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          m.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs,
-                        ),
-                        Text(
-                          m.relativePath,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            color: theme.colors.mutedForeground,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ],
+      itemCount: results.length,
+      findChildIndexCallback: (key) => indexByKey[key],
+      itemBuilder: (context, index) {
+        final m = results[index];
+        return KeyedSubtree(
+          key: ValueKey<String>('search-row:${m.path}'),
+          child: BlocSelector<FileBrowserCubit, FileBrowserState, bool>(
+            bloc: _cubit,
+            selector: (s) => s.selectedFilePath == m.path,
+            builder: (context, selected) => FocusableInteractiveControl(
+              key: Key('shell.fileBrowser.searchHit.${m.relativePath}'),
+              button: true,
+              selected: selected,
+              semanticLabel: '${m.name} (${m.relativePath})',
+              onTap: () => _openPreview(m.path),
+              builder: (context, hovered, _) => Container(
+                color: selected
+                    ? theme.colors.secondary
+                    : hovered
+                    ? context.visualTokens.hover
+                    : null,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    FileTypeIcon(
+                      fileName: m.name,
+                      size: 13,
+                      fallbackColor: theme.colors.mutedForeground,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs,
+                          ),
+                          Text(
+                            m.relativePath,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-      ],
+        );
+      },
     );
   }
 
@@ -2680,6 +2925,80 @@ class _FileBrowserFileRowState extends State<_FileBrowserFileRow> {
 }
 
 enum _UnsavedChoice { save, discard, cancel }
+
+sealed class _TreeRowItem {
+  final int depth;
+
+  const _TreeRowItem(this.depth);
+
+  ValueKey<String> get rowKey;
+}
+
+final class _TreeLoadingRow extends _TreeRowItem {
+  final String dir;
+
+  const _TreeLoadingRow(this.dir, super.depth);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:loading:$dir');
+}
+
+final class _TreeErrorRow extends _TreeRowItem {
+  final String dir;
+  final FileBrowserError error;
+
+  const _TreeErrorRow(this.dir, this.error, super.depth);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:error:$dir');
+}
+
+final class _TreePlaceholderLoadingRow extends _TreeRowItem {
+  final String dir;
+
+  const _TreePlaceholderLoadingRow(this.dir, super.depth);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:placeholder:$dir');
+}
+
+final class _TreeDirRow extends _TreeRowItem {
+  final FsEntryView entry;
+  final bool expanded;
+
+  const _TreeDirRow(this.entry, super.depth, this.expanded);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:dir:${entry.path}');
+}
+
+final class _TreeFileRow extends _TreeRowItem {
+  final FsEntryView entry;
+
+  const _TreeFileRow(this.entry, super.depth);
+
+  @override
+  ValueKey<String> get rowKey =>
+      ValueKey<String>('tree-row:file:${entry.path}');
+}
+
+final class _TreeEmptyDirRow extends _TreeRowItem {
+  final String dir;
+
+  const _TreeEmptyDirRow(this.dir, super.depth);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:empty:$dir');
+}
+
+final class _TreeTruncatedRow extends _TreeRowItem {
+  final String dir;
+
+  const _TreeTruncatedRow(this.dir, super.depth);
+
+  @override
+  ValueKey<String> get rowKey => ValueKey<String>('tree-row:truncated:$dir');
+}
 
 class _UnsavedChangesDialogBody extends StatelessWidget {
   final String fileName;
