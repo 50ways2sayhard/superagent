@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1377,6 +1378,272 @@ void main() {
         );
         await tester.pumpAndSettle();
         _expectErrorToast(tester, '无法打开链接：https://example.com/release');
+      },
+    );
+  });
+
+  group('ActionToastHost persistence, pause on hover/focus, and Escape dismissal', () {
+    testWidgets(
+      'showUndo stays persistent past 6 seconds until action, dismiss tap, Escape, or replacement',
+      (tester) async {
+        late ActionToastController toastCtrl;
+        var undoCount = 0;
+
+        await tester.pumpWidget(
+          _wrapWithToastApp(
+            Builder(
+              builder: (context) {
+                toastCtrl = ActionToastScope.of(context);
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        );
+
+        // 1) Action activation dismisses after persisting past 6s.
+        toastCtrl.showUndo(message: '已归档工单 T-1', onUndo: () => undoCount++);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.actionToast.undo')));
+        await tester.pump();
+        expect(undoCount, 1);
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // 2) Dismiss button closes persistent undo toast.
+        toastCtrl.showUndo(message: '已归档工单 T-2', onUndo: () {});
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.actionToast.dismiss')));
+        await tester.pump();
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // 3) Escape dismisses when focus is inside the toast.
+        toastCtrl.showUndo(message: '已归档工单 T-3', onUndo: () {});
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        final dismissFocus = Focus.of(
+          tester.element(find.byKey(const Key('shell.actionToast.dismiss'))),
+        );
+        dismissFocus.requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // 4) Replacement swaps persistent undo toast cleanly.
+        toastCtrl.showUndo(message: '已归档工单 T-4', onUndo: () {});
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.text('已归档工单 T-4'), findsOneWidget);
+        toastCtrl.showInfo('已替换为信息提示');
+        await tester.pump();
+        expect(find.text('已归档工单 T-4'), findsNothing);
+        expect(find.text('已替换为信息提示'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'showError with onRetry stays persistent past 6 seconds while non-actionable showError still auto-dismisses after 6 seconds',
+      (tester) async {
+        late ActionToastController toastCtrl;
+        var retried = false;
+
+        await tester.pumpWidget(
+          _wrapWithToastApp(
+            Builder(
+              builder: (context) {
+                toastCtrl = ActionToastScope.of(context);
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        );
+
+        // Retryable error toast stays visible past 6s until retry is activated.
+        toastCtrl.showError('同步失败，请重试', onRetry: () => retried = true);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 12));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.actionToast.retry')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.actionToast.retry')));
+        await tester.pump();
+        expect(retried, isTrue);
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // Retryable error toast with explicit duration respects that duration.
+        toastCtrl.showError(
+          '限时重试失败',
+          onRetry: () {},
+          duration: const Duration(seconds: 3),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // Non-actionable error toast defaults to 6s auto-dismiss.
+        toastCtrl.showError('一般错误提示');
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'timed toasts pause on pointer hover, resume with remaining time on exit, and defer timer on replacement while hovered',
+      (tester) async {
+        late ActionToastController toastCtrl;
+
+        await tester.pumpWidget(
+          _wrapWithToastApp(
+            Builder(
+              builder: (context) {
+                toastCtrl = ActionToastScope.of(context);
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        );
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+
+        toastCtrl.showInfo('已保存配置');
+        await tester.pump();
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Let 2 seconds of the 4-second info timeout elapse.
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Hover over toast -> pauses countdown indefinitely.
+        final toastCenter = tester.getCenter(
+          find.byKey(const Key('shell.actionToast')),
+        );
+        await mouse.moveTo(toastCenter);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Replacing the toast while pointer remains hovered does not start the new timer until exit.
+        toastCtrl.showInfo('新的定时提示', duration: const Duration(seconds: 3));
+        await tester.pump();
+        expect(find.text('新的定时提示'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.text('新的定时提示'), findsOneWidget);
+
+        // Moving pointer away resumes the full 3s countdown.
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('新的定时提示'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // Verify partial remaining time resumes accurately after hover exit.
+        toastCtrl.showInfo('部分剩余时间提示');
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await mouse.moveTo(
+          tester.getCenter(find.byKey(const Key('shell.actionToast'))),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 8));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'timed toasts pause on keyboard focus, resume on blur, scope Escape to toast focus, and cancel timers cleanly on dispose',
+      (tester) async {
+        late ActionToastController toastCtrl;
+        final outsideFocus = FocusNode();
+        addTearDown(outsideFocus.dispose);
+
+        await tester.pumpWidget(
+          _wrapWithToastApp(
+            Builder(
+              builder: (context) {
+                toastCtrl = ActionToastScope.of(context);
+                return TextField(focusNode: outsideFocus);
+              },
+            ),
+          ),
+        );
+
+        outsideFocus.requestFocus();
+        await tester.pump();
+        expect(outsideFocus.hasFocus, isTrue);
+
+        // Show timed undo toast -> must NOT steal focus.
+        toastCtrl.showUndo(
+          message: '限时撤销提示',
+          onUndo: () {},
+          duration: const Duration(seconds: 4),
+        );
+        await tester.pump();
+        expect(outsideFocus.hasFocus, isTrue);
+
+        // Pressing Escape while focus is outside the toast must NOT dismiss it.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Advance 2s, then focus the toast's undo button -> timer pauses.
+        await tester.pump(const Duration(seconds: 2));
+        final undoFocus = Focus.of(
+          tester.element(find.byKey(const Key('shell.actionToast.undo'))),
+        );
+        undoFocus.requestFocus();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Also hover while focused; leaving hover alone must keep timer paused while still focused.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(
+          tester.getCenter(find.byKey(const Key('shell.actionToast'))),
+        );
+        await tester.pump();
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+
+        // Move focus back outside -> resumes remaining 2s countdown.
+        outsideFocus.requestFocus();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+
+        // Dispose while a timed toast is active cancels pending timers cleanly.
+        toastCtrl.showInfo('待销毁提示');
+        await tester.pump();
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       },
     );
   });
