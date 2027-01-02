@@ -231,6 +231,9 @@ class _GatedTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     if (onInstruct != null) {
       return onInstruct!(text, requestId);

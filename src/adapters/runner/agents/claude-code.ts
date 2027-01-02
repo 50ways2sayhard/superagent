@@ -144,20 +144,31 @@ export class ClaudeCodeAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
-    const readOnly = isReadOnlyContext(ctx)
+    const readOnly = isReadOnlyContext(ctx) || ctx.permissionMode === 'plan'
     const contextDir = dirname(ctx.contextFile)
     const addDirs = [...new Set([contextDir, ...(ctx.extraDirs ?? []).filter(Boolean)])]
     const mcpConfigPath = ctx.debugMcp || ctx.externalMcps?.length ? writeMcpConfig(ctx) : undefined
+    // Per-assignment `--permission-mode <mode>` and `--effort <level>` follow the Claude Code
+    // 2.1.332 `-p --output-format stream-json` CLI contract (`--permission-mode plan` and
+    // `--disallowedTools` verified on 2.1.311; live CLI smoke verification for per-turn
+    // `--permission-mode`/`--effort` overrides across `--resume` turns awaits a non-sandbox
+    // environment with `claude` installed).
+    const effectiveEffort = ctx.effort ?? this.effort
+    const effectivePermissionMode = ctx.permissionMode ?? this.permissionMode
     const effectiveExtraArgs = readOnly
       ? stripClaudePermissionFlags(this.extraArgs)
-      : this.permissionMode
-        ? this.extraArgs.filter((token) => token !== '--dangerously-skip-permissions')
-        : this.extraArgs
+      : ctx.permissionMode
+        ? stripClaudePermissionFlags(this.extraArgs)
+        : this.permissionMode
+          ? this.extraArgs.filter((token) => token !== '--dangerously-skip-permissions')
+          : this.extraArgs
     const permissionArgs = readOnly
       ? ['--permission-mode', 'plan']
-      : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
-        ? ['--permission-mode', this.permissionMode]
-        : []
+      : ctx.permissionMode
+        ? ['--permission-mode', ctx.permissionMode]
+        : effectivePermissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
+          ? ['--permission-mode', effectivePermissionMode]
+          : []
     // Budget caps (`--max-budget-usd <usd>`, `--max-turns <n>`) follow the Claude Code 2.1.332
     // `-p --output-format stream-json` CLI contract (live CLI smoke verification for
     // `--max-budget-usd` / `--max-turns` still awaits a non-sandbox environment): on limit hit,
@@ -196,7 +207,7 @@ export class ClaudeCodeAdapter extends CliAgent {
       // The context file (and any verified external `@file` directories) sit outside the workspace;
       // headless runs cannot ask for permission to read them.
       ...addDirs.flatMap((d) => ['--add-dir', d]),
-      ...(this.effort ? ['--effort', this.effort] : []),
+      ...(effectiveEffort ? ['--effort', effectiveEffort] : []),
       ...permissionArgs,
       ...budgetArgs,
       // Session continuity & branching (target CLI contract: claude 2.1.332; cumulative

@@ -4,6 +4,16 @@
 // idempotent per trigger, so a decision cannot land twice.
 import { randomUUID } from 'node:crypto'
 import type { Trigger } from '../../domain/trigger.ts'
+import {
+  isHighRiskPermissionOverride,
+  isReadOnlyTicket,
+  parsePermissionMode,
+  parseSandboxPolicy,
+  parseThinkingLevel,
+  type ClaudePermissionMode,
+  type CodexSandboxPolicy,
+  type ThinkingLevel,
+} from '../../protocol/assignment.ts'
 import { parseExternalIssueRef } from '../../protocol/external-issues.ts'
 import { appendConversation, attachPersonTicketId } from '../store/conversation.ts'
 import type { Candidate } from '../session/main-session.ts'
@@ -535,6 +545,54 @@ export function applyDecision(
     }
 
     const externalIssue = parseExternalIssueRef(trigger.meta.externalIssue)
+    let permissionModeOverride: ClaudePermissionMode | undefined
+    let sandboxPolicyOverride: CodexSandboxPolicy | undefined
+    let effortOverride: ThinkingLevel | undefined
+    try {
+      permissionModeOverride = parsePermissionMode(trigger.meta.permissionMode, 'permissionMode')
+    } catch {
+      permissionModeOverride = undefined
+    }
+    try {
+      sandboxPolicyOverride = parseSandboxPolicy(trigger.meta.sandboxPolicy, 'sandboxPolicy')
+    } catch {
+      sandboxPolicyOverride = undefined
+    }
+    try {
+      effortOverride = parseThinkingLevel(trigger.meta.effort, 'effort')
+    } catch {
+      effortOverride = undefined
+    }
+    const readOnlyTicket = isReadOnlyTicket({
+      mode: isPlanMode ? 'plan' : undefined,
+      role: roleName,
+      capability: auto?.capability ?? defaultCapability,
+      review: c.settings.review,
+    })
+    if (readOnlyTicket) {
+      if (permissionModeOverride && permissionModeOverride !== 'plan') {
+        permissionModeOverride = undefined
+      }
+      if (sandboxPolicyOverride && sandboxPolicyOverride !== 'read-only') {
+        sandboxPolicyOverride = undefined
+      }
+    }
+    if (
+      isHighRiskPermissionOverride({
+        permissionMode: permissionModeOverride,
+        sandboxPolicy: sandboxPolicyOverride,
+      })
+    ) {
+      const isAdminActor = Boolean(trigger.actor.login) && isUserAdmin(c.db, trigger.actor.login)
+      if (!isAdminActor) {
+        if (isHighRiskPermissionOverride({ permissionMode: permissionModeOverride })) {
+          permissionModeOverride = undefined
+        }
+        if (isHighRiskPermissionOverride({ sandboxPolicy: sandboxPolicyOverride })) {
+          sandboxPolicyOverride = undefined
+        }
+      }
+    }
     const placement: TicketPlacement = {
       capability: auto?.capability ?? defaultCapability,
       dataClass,
@@ -553,6 +611,9 @@ export function applyDecision(
       ...(externalIssue ? { externalIssue } : {}),
       ...(isPlanMode ? { mode: 'plan' as const } : {}),
       ...(boundPlanId !== undefined ? { planId: boundPlanId } : {}),
+      ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
+      ...(sandboxPolicyOverride ? { sandboxPolicy: sandboxPolicyOverride } : {}),
+      ...(effortOverride ? { effort: effortOverride } : {}),
       portable:
         isPortable(c.settings, trigger.source, effectiveScope) &&
         origin?.portable !== false &&

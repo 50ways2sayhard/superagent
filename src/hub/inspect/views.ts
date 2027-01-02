@@ -1,7 +1,14 @@
 // Read-only views over Engine state.
 import { createHash } from 'node:crypto'
 import type { ProjectConfig } from '../../config/defaults.ts'
-import type { ActivityView, Assignee, Report } from '../../protocol/assignment.ts'
+import type {
+  ActivityView,
+  Assignee,
+  ClaudePermissionMode,
+  CodexSandboxPolicy,
+  Report,
+  ThinkingLevel,
+} from '../../protocol/assignment.ts'
 import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { FollowedThread } from '../engine/context.ts'
@@ -110,6 +117,9 @@ export interface TicketView {
   project?: string
   source?: string
   role?: string
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+  effort?: ThinkingLevel
   externalIssue?: ExternalIssueRef
   // The worker Profile that actually started this Ticket's latest run, and what it was doing
   // (§8.4). A Role may have several workers; this is the one Placement picked and the Runner ran.
@@ -251,6 +261,9 @@ interface ParsedTicketPlacement {
   project?: string
   role?: string
   roleUnplaced?: string
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+  effort?: ThinkingLevel
   externalIssue?: unknown
   parentTicketId?: string
   branchedFromCheckpointId?: string
@@ -561,6 +574,9 @@ function ticketRowToView(
     ...(effectiveProjectName ? { project: effectiveProjectName } : {}),
     ...(placement?.source ? { source: placement.source } : {}),
     ...(placement?.role ? { role: placement.role } : {}),
+    ...(placement?.permissionMode ? { permissionMode: placement.permissionMode } : {}),
+    ...(placement?.sandboxPolicy ? { sandboxPolicy: placement.sandboxPolicy } : {}),
+    ...(placement?.effort ? { effort: placement.effort } : {}),
     ...(externalIssue ? { externalIssue } : {}),
     ...(worker ? { worker } : {}),
     phase,

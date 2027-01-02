@@ -141,19 +141,17 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     final cubit = context.read<PreviewCubit>();
     final detection = await cubit.detectServers();
     if (!mounted || detection == null) return;
-    final outcome = await showDetectServersConfirmDialog(
+    final result = await showDetectServersConfirmDialog(
       context,
       detection: detection,
     );
-    if (!mounted || outcome == DetectServersDialogOutcome.cancel) return;
-    if (outcome == DetectServersDialogOutcome.createEmptyAndOpen) {
+    if (!mounted || result.outcome == DetectServersDialogOutcome.cancel) return;
+    if (result.outcome == DetectServersDialogOutcome.createEmptyAndOpen) {
       await _handleCreateLaunchJson();
       return;
     }
-    final saved = await cubit.saveConfig(
-      detection.suggestedConfig,
-      confirmed: true,
-    );
+    final configToSave = result.config ?? detection.suggestedConfig;
+    final saved = await cubit.saveConfig(configToSave, confirmed: true);
     if (!mounted) return;
     if (saved) {
       ActionToastScope.maybeOf(context)
@@ -378,55 +376,74 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     required bool autoVerifyBusy,
   }) {
     final ver = state.verification;
-    final canToggleAutoVerify = isAdmin && canConfigure && !autoVerifyBusy;
+    final configError = state.workspace?.configError?.trim();
+    final hasConfigError = configError != null && configError.isNotEmpty;
+    final hasValidConfig =
+        (state.workspace?.hasConfig ?? false) && !hasConfigError;
+    final canToggleAutoVerify =
+        isAdmin && canConfigure && hasValidConfig && !autoVerifyBusy;
+
+    Widget autoVerifyRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 32,
+          height: 24,
+          child: FittedBox(
+            fit: BoxFit.contain,
+            alignment: Alignment.centerLeft,
+            child: SaSwitch(
+              key: const Key('preview.toolbar.autoVerifySwitch'),
+              semanticLabel: previewAutoVerifyLabel,
+              value: state.autoVerify,
+              enabled: canToggleAutoVerify,
+              onChanged: (value) => cubit.setAutoVerify(value),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        FocusableInteractiveControl(
+          enabled: canToggleAutoVerify,
+          button: true,
+          semanticLabel: previewAutoVerifyLabel,
+          checked: state.autoVerify,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          onTap: canToggleAutoVerify
+              ? () => cubit.setAutoVerify(!state.autoVerify)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: Text(
+              previewAutoVerifyLabel,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 11.5,
+                color: canToggleAutoVerify
+                    ? tokens.textSecondary
+                    : tokens.textTertiary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (!hasValidConfig) {
+      autoVerifyRow = SaTooltip(
+        key: const Key('preview.toolbar.autoVerifyTooltip'),
+        message: previewAutoVerifyRequiresConfigTooltip,
+        placement: SaTooltipPlacement.bottom,
+        child: autoVerifyRow,
+      );
+    }
+
     return Wrap(
       spacing: 6,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 32,
-              height: 24,
-              child: FittedBox(
-                fit: BoxFit.contain,
-                alignment: Alignment.centerLeft,
-                child: SaSwitch(
-                  key: const Key('preview.toolbar.autoVerifySwitch'),
-                  semanticLabel: previewAutoVerifyLabel,
-                  value: state.autoVerify,
-                  enabled: canToggleAutoVerify,
-                  onChanged: (value) => cubit.setAutoVerify(value),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            FocusableInteractiveControl(
-              enabled: canToggleAutoVerify,
-              button: true,
-              semanticLabel: previewAutoVerifyLabel,
-              checked: state.autoVerify,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              onTap: canToggleAutoVerify
-                  ? () => cubit.setAutoVerify(!state.autoVerify)
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                child: Text(
-                  previewAutoVerifyLabel,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 11.5,
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+        autoVerifyRow,
         if (ver.isVerified)
           Container(
             key: const Key('preview.toolbar.verifiedBadge'),
@@ -509,6 +526,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       servers: state.servers,
       runningCount: state.runningServerCount,
       hasConfig: state.workspace?.hasConfig ?? false,
+      configError: state.workspace?.configError,
       isAdmin: isAdmin,
       canConfigure: canConfigure,
       busyActions: state.busyActions,
@@ -1031,8 +1049,62 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             if (state.failure != null)
               _buildErrorBanner(context, state.failure!, cubit),
 
+            // Red config error banner when .superagent/launch.json has parse or schema errors
+            if (state.workspace?.configError != null &&
+                state.workspace!.configError!.trim().isNotEmpty)
+              Container(
+                key: const Key('preview.configErrorBanner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSurface,
+                  border: Border(bottom: BorderSide(color: tokens.alertBorder)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.circleAlert,
+                      size: 15,
+                      color: tokens.dangerText,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LiveStatusRegion(
+                        label:
+                            '$previewConfigErrorPrefix：${state.workspace!.configError!.trim()}',
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          '$previewConfigErrorPrefix：${state.workspace!.configError!.trim()}',
+                          style: theme.typography.body.xs.copyWith(
+                            color: tokens.dangerText,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (isAdmin &&
+                        state.workspace!.configPath.isNotEmpty &&
+                        widget.onOpenFile != null) ...[
+                      const SizedBox(width: 10),
+                      SaButton.custom(
+                        key: const Key('preview.configError.editButton'),
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPressed: () => widget.onOpenFile!(
+                          state.workspace!.configPath,
+                          projectName: state.projectName,
+                        ),
+                        child: const Text(previewEditLaunchJsonLabel),
+                      ),
+                    ],
+                  ],
+                ),
+              )
             // First-time setup banner when no .superagent/launch.json exists
-            if (state.isReady &&
+            else if (state.isReady &&
                 state.workspace != null &&
                 !state.workspace!.hasConfig)
               Container(

@@ -194,7 +194,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   daemon: {
     summary: 'Manage the Hub process in the background',
     group: 'getting_started',
-    args: '<start|stop|restart|status>',
+    args: '<start|stop|restart|status|logs>',
     options: {
       dir: {
         type: 'string',
@@ -205,6 +205,16 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         type: 'string',
         valueHint: '<port>',
         description: 'Override the Hub HTTP port',
+      },
+      tail: {
+        type: 'string',
+        valueHint: '<lines>',
+        description: 'Number of trailing log lines to show for `daemon logs` (default: 100)',
+      },
+      follow: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream appended log lines until interrupted (Ctrl+C)',
       },
     },
     subcommands: {
@@ -228,8 +238,22 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         optionNames: ['dir', 'port'],
         examples: ['superagent daemon status --json'],
       },
+      logs: {
+        summary: 'Show or follow logs from the background Hub daemon (hub.log)',
+        optionNames: ['dir', 'tail', 'follow'],
+        examples: [
+          'superagent daemon logs',
+          'superagent daemon logs --tail 200',
+          'superagent daemon logs --follow',
+          'superagent daemon logs --json',
+        ],
+      },
     },
-    examples: ['superagent daemon status', 'superagent daemon restart --dir ~/.superagent'],
+    examples: [
+      'superagent daemon status',
+      'superagent daemon logs --tail 100',
+      'superagent daemon restart --dir ~/.superagent',
+    ],
   },
   login: {
     summary: 'Remember Hub URL and bearer token for CLI commands',
@@ -2062,6 +2086,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Configuration',
         description: 'Force deleting an integration even if active watches reference it',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       mode: {
         type: 'string',
         valueHint: '<mode>',
@@ -2121,8 +2152,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a Hub integration by ID (admin)',
         args: '<id>',
-        optionNames: ['force'],
-        examples: ['superagent integrations delete github-main'],
+        optionNames: ['force', 'yes'],
+        examples: [
+          'superagent integrations delete github-main',
+          'superagent integrations delete github-main --yes',
+        ],
       },
       test: {
         summary: 'Run a connection/health test for a saved or candidate integration (admin)',
@@ -2252,6 +2286,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Job configuration',
         description: 'Existing cron job name to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Job configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
     },
     subcommands: {
       list: {
@@ -2287,8 +2328,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a cron job by name (admin)',
         args: '<job>',
-        optionNames: [],
-        examples: ['superagent cron delete nightly-check'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent cron delete nightly-check',
+          'superagent cron delete nightly-check --yes',
+        ],
       },
       run: {
         summary: 'Trigger a configured cron job immediately (admin)',
@@ -2387,6 +2431,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Hook configuration',
         description: 'Existing hook ID to rename from when saving',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Hook configuration',
+        description: 'Skip interactive confirmation prompt',
+      },
       plan: {
         type: 'string',
         valueHint: '<id>',
@@ -2451,8 +2502,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       delete: {
         summary: 'Delete a configured hook by ID (admin)',
         args: '<id>',
-        optionNames: [],
-        examples: ['superagent hooks delete notify-done'],
+        optionNames: ['yes'],
+        examples: [
+          'superagent hooks delete notify-done',
+          'superagent hooks delete notify-done --yes',
+        ],
       },
       runs: {
         summary: 'List recent lifecycle hook execution runs',

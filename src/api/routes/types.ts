@@ -5,7 +5,23 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Source, SourceEvent } from '../../domain/source.ts'
-import type { ProfileInfo, TicketTodoItem, TicketTodoStatus } from '../../protocol/assignment.ts'
+import {
+  effectiveClaudePermissionCeiling,
+  effectiveCodexSandboxCeiling,
+  isHighRiskPermissionOverride,
+  isPermissionModeWithinCeiling,
+  isReadOnlyTicket,
+  isSandboxPolicyWithinCeiling,
+  parsePermissionMode,
+  parseSandboxPolicy,
+  parseThinkingLevel,
+  type ClaudePermissionMode,
+  type CodexSandboxPolicy,
+  type ProfileInfo,
+  type ThinkingLevel,
+  type TicketTodoItem,
+  type TicketTodoStatus,
+} from '../../protocol/assignment.ts'
 import type { HubBuildInfo } from '../../protocol/health.ts'
 import type {
   HookConfig,
@@ -16,8 +32,8 @@ import type {
   PlanTargetRecord,
   ResolvedPlanHookView,
 } from '../../protocol/hooks.ts'
-import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
-import type { ModelCatalog } from '../../config/models.ts'
+import { findRoleByRef, type ProjectConfig, type RoleConfig } from '../../config/defaults.ts'
+import { modelAllowedEfforts, type ModelCatalog } from '../../config/models.ts'
 import type { CliEvent } from '../../adapters/sources/cli.ts'
 import type { GuiEvent } from '../../adapters/sources/gui.ts'
 import type { ExternalIssuesService } from '../../adapters/issues/service.ts'
@@ -124,6 +140,7 @@ export interface ClientApiDeps
   users: Users
   roles?: RoleConfig[]
   defaultRole?: string
+  review?: { role?: string; capability?: string }
   projects?: ProjectConfig[]
   profiles?: ProfileInfo[]
   capabilityClasses?: string[]
@@ -695,6 +712,222 @@ export function parseTaskScheduleArgs(
   }
 }
 
+export interface ParsedSessionOverrides {
+  permissionMode?: ClaudePermissionMode | null
+  sandboxPolicy?: CodexSandboxPolicy | null
+  effort?: ThinkingLevel | null
+}
+
+type TicketPlacementOverrideRef = NonNullable<ReturnType<ClientApiQueries['getTicketPlacement']>>
+
+function resolveCandidateProfiles(
+  d: Pick<ClientApiDeps, 'profiles' | 'roles' | 'defaultRole' | 'queries'>,
+  opts?: { role?: string; ticketId?: string; placement?: TicketPlacementOverrideRef },
+): { profiles: ProfileInfo[]; role?: RoleConfig } {
+  const allProfiles = d.profiles ?? []
+  const roles = d.roles ?? []
+  const roleRef = opts?.role ?? opts?.placement?.role ?? d.defaultRole
+  const role = roleRef ? findRoleByRef(roles, { name: roleRef }) : undefined
+
+  if (opts?.ticketId) {
+    const assignee = d.queries.latestAssignee(opts.ticketId) as { profile?: string } | undefined
+    if (assignee?.profile) {
+      const assigned = allProfiles.filter((p) => p.id === assignee.profile)
+      if (assigned.length > 0) return { profiles: assigned, role }
+    }
+  }
+  if (role?.workers?.length) {
+    const roleWorkers = allProfiles.filter((p) => role.workers.includes(p.id))
+    if (roleWorkers.length > 0) return { profiles: roleWorkers, role }
+  }
+  return { profiles: allProfiles, role }
+}
+
+export function parseSessionOverrideArgs(
+  d: Pick<
+    ClientApiDeps,
+    'profiles' | 'roles' | 'defaultRole' | 'review' | 'modelCatalog' | 'queries'
+  >,
+  user: ReadAuthzCaller,
+  b: any,
+  opts?: {
+    mode?: string
+    role?: string
+    ticketId?: string
+    placement?: TicketPlacementOverrideRef
+    allowClear?: boolean
+  },
+): ({ ok: true } & ParsedSessionOverrides) | { ok: false; status: 400 | 403; error: string } {
+  let permissionMode: ClaudePermissionMode | null | undefined
+  let sandboxPolicy: CodexSandboxPolicy | null | undefined
+  let effort: ThinkingLevel | null | undefined
+
+  if (b?.permissionMode === null || b?.permissionMode === '') {
+    if (opts?.allowClear) permissionMode = null
+  } else if (b?.permissionMode !== undefined) {
+    try {
+      permissionMode = parsePermissionMode(b.permissionMode, 'permissionMode')
+    } catch (e) {
+      return { ok: false, status: 400, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  if (b?.sandboxPolicy === null || b?.sandboxPolicy === '') {
+    if (opts?.allowClear) sandboxPolicy = null
+  } else if (b?.sandboxPolicy !== undefined) {
+    try {
+      sandboxPolicy = parseSandboxPolicy(b.sandboxPolicy, 'sandboxPolicy')
+    } catch (e) {
+      return { ok: false, status: 400, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  if (b?.effort === null || b?.effort === '') {
+    if (opts?.allowClear) effort = null
+  } else if (b?.effort !== undefined) {
+    try {
+      effort = parseThinkingLevel(b.effort, 'effort')
+    } catch (e) {
+      return { ok: false, status: 400, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  const { profiles: candidates, role } = resolveCandidateProfiles(d, opts)
+
+  // Cross-agent invalid override checks (400): reject fields that cannot apply to any candidate.
+  if (candidates.length > 0) {
+    if (permissionMode) {
+      if (candidates.every((p) => p.agent === 'codex')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'permissionMode is not supported for codex profiles; use sandboxPolicy instead',
+        }
+      }
+      if (permissionMode !== 'plan' && candidates.every((p) => p.agent === 'pi')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'only permissionMode "plan" is supported for pi profiles',
+        }
+      }
+    }
+    if (sandboxPolicy) {
+      if (candidates.every((p) => p.agent === 'claude_code')) {
+        return {
+          ok: false,
+          status: 400,
+          error:
+            'sandboxPolicy is not supported for claude_code profiles; use permissionMode instead',
+        }
+      }
+      if (sandboxPolicy !== 'read-only' && candidates.every((p) => p.agent === 'pi')) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'only sandboxPolicy "read-only" is supported for pi profiles',
+        }
+      }
+    }
+  }
+
+  const readOnlyTicket = isReadOnlyTicket({
+    mode: opts?.mode,
+    role: opts?.role ?? role?.name,
+    placement: opts?.placement,
+    review: d.review,
+  })
+
+  if (readOnlyTicket) {
+    if (permissionMode && permissionMode !== 'plan') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'write-capable permissionMode is not allowed on read-only tickets',
+      }
+    }
+    if (sandboxPolicy && sandboxPolicy !== 'read-only') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'write-capable sandboxPolicy is not allowed on read-only tickets',
+      }
+    }
+  }
+
+  if (isHighRiskPermissionOverride({ permissionMode, sandboxPolicy }) && !user.admin) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'only admins can select full-access permission modes',
+    }
+  }
+
+  if (permissionMode) {
+    const claudeProfiles = candidates.filter((p) => p.agent === 'claude_code')
+    if (
+      claudeProfiles.length > 0 &&
+      !claudeProfiles.some((p) =>
+        isPermissionModeWithinCeiling(permissionMode, effectiveClaudePermissionCeiling(p)),
+      )
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: `permissionMode "${permissionMode}" exceeds the configured worker profile ceiling`,
+      }
+    }
+  }
+
+  if (sandboxPolicy) {
+    const codexProfiles = candidates.filter((p) => p.agent === 'codex')
+    if (
+      codexProfiles.length > 0 &&
+      !codexProfiles.some((p) =>
+        isSandboxPolicyWithinCeiling(sandboxPolicy, effectiveCodexSandboxCeiling(p)),
+      )
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: `sandboxPolicy "${sandboxPolicy}" exceeds the configured worker profile ceiling`,
+      }
+    }
+  }
+
+  if (effort && d.modelCatalog) {
+    const modelRefs: Array<{ provider?: string; modelId: string }> = []
+    for (const p of candidates) {
+      if (p.model) {
+        modelRefs.push({ provider: p.piProvider ?? p.provider.name, modelId: p.model })
+      }
+    }
+    if (modelRefs.length === 0 && role?.model?.modelId) {
+      modelRefs.push({ provider: role.model.provider.name, modelId: role.model.modelId })
+    }
+    if (modelRefs.length > 0) {
+      const allowedLists = modelRefs.map((ref) =>
+        modelAllowedEfforts(d.modelCatalog, ref.provider, ref.modelId),
+      )
+      if (!allowedLists.some((allowed) => allowed.includes(effort))) {
+        const union = [...new Set(allowedLists.flat())]
+        return {
+          ok: false,
+          status: 400,
+          error: `effort must be one of: ${union.join(', ')}`,
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(sandboxPolicy !== undefined ? { sandboxPolicy } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+  }
+}
+
 export async function planChannelImages(
   d: ClientApiDeps,
   raw: unknown,
@@ -857,6 +1090,13 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
   if (!user.admin && placement?.initiator !== user.login) {
     return fail(403, 'only the person who asked or an admin can reply to this ticket')
   }
+  const overrides = parseSessionOverrideArgs(d, user, b, {
+    role: sched.role,
+    ticketId,
+    placement: placement ?? undefined,
+    allowClear: true,
+  })
+  if (!overrides.ok) return fail(overrides.status, overrides.error)
   const existingThread = d.queries.listClientThreads(ticketId).at(-1)
   const hasGuiReplyRef = Number.isInteger(Number(b.replyToId)) && Number(b.replyToId) > 0
   const thread = existingThread ?? `${hasGuiReplyRef ? 'gui' : 'cli'}:${req.value}`
@@ -890,6 +1130,11 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
       thread,
       ...(placement?.scope ? { scope: placement.scope } : {}),
       ...(sched.role ? { role: sched.role } : {}),
+      ...(overrides.permissionMode !== undefined
+        ? { permissionMode: overrides.permissionMode }
+        : {}),
+      ...(overrides.sandboxPolicy !== undefined ? { sandboxPolicy: overrides.sandboxPolicy } : {}),
+      ...(overrides.effort !== undefined ? { effort: overrides.effort } : {}),
       to,
       ...replyMeta,
     },

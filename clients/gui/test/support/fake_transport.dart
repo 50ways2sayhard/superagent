@@ -201,6 +201,7 @@ class FakeTransport implements SuperAgentTransport {
   List<ScheduledWakeupView> currentWakeups = [];
   WorkspacePreviewStateView? currentPreviewState;
   PreviewDetectResultView? nextPreviewDetectResult;
+  LaunchConfigView? lastSavedPreviewConfig;
   List<PreviewLogEntryView> currentPreviewLogs = [];
   PreviewVerifyResultView? nextPreviewVerifyResult;
   IntegrationTestResultView? nextIntegrationTestResult;
@@ -700,9 +701,21 @@ class FakeTransport implements SuperAgentTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     lastInstructImages = images;
     calls.add('instruct:$text${scope != null ? "@$scope" : ""}');
+    if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('instruct-permission:$permissionMode');
+    }
+    if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('instruct-sandbox:$sandboxPolicy');
+    }
+    if (effort != null && effort.isNotEmpty) {
+      calls.add('instruct-effort:$effort');
+    }
     if (to != null && to.trim().isNotEmpty) {
       calls.add('instruct-to:${to.trim()}');
     }
@@ -1708,6 +1721,17 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
   final Map<String, GitRefsView> gitRefsMap = {};
+  final Map<String, GitCommitsView> gitCommitsMap = {};
+  Future<GitCommitsView> Function({
+    required String path,
+    required String scope,
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+  })?
+  onGitCommits;
   Future<GitStatusView> Function(String? path, String scope, String? baseRef)?
   onGitStatus;
   Future<GitFileDiffView> Function(
@@ -1740,6 +1764,43 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    calls.add('gitCommits:$path:$scope:${query ?? ''}');
+    if (onGitCommits != null) {
+      return onGitCommits!(
+        path: path,
+        scope: scope,
+        baseRef: baseRef,
+        sourceRef: sourceRef,
+        targetRef: targetRef,
+        query: query,
+        limit: limit,
+      );
+    }
+    final scopedHit = gitCommitsMap['$path:$scope'];
+    if (scopedHit != null) return scopedHit;
+    final hit = gitCommitsMap[path];
+    if (hit != null) return hit;
+    return GitCommitsView(
+      isGitRepo: true,
+      repoRoot: path,
+      baseRef: targetRef ?? baseRef ?? 'main',
+      sourceRef: sourceRef ?? 'HEAD',
+      commits: const [],
+    );
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -1747,12 +1808,23 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitStatus:${path ?? ''}:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitStatus:${path ?? ''}:$scope$commitSuffix');
     if (onGitStatus != null) {
       return onGitStatus!(path, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitStatuses['${path ?? ''}:$scope:commit:$commitSha'] ??
+          gitStatuses['${path ?? ''}:commit:$commitSha'] ??
+          gitStatuses['commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final compareHit =
         gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'];
@@ -1770,6 +1842,7 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       files: const [],
     );
   }
@@ -1784,12 +1857,22 @@ class FakeTransport implements SuperAgentTransport {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) async {
-    calls.add('gitDiff:$path:$filePath:$scope');
+    final commitSuffix = commitSha != null && commitSha.isNotEmpty
+        ? ':$commitSha'
+        : '';
+    calls.add('gitDiff:$path:$filePath:$scope$commitSuffix');
     if (onGitDiff != null) {
       return onGitDiff!(path, filePath, scope, targetRef ?? baseRef);
+    }
+    if (commitSha != null && commitSha.isNotEmpty) {
+      final commitHit =
+          gitDiffs['$path:$filePath:commit:$commitSha'] ??
+          gitDiffs['$filePath:commit:$commitSha'];
+      if (commitHit != null) return commitHit;
     }
     final repoScopedHit = gitDiffs['$path:$filePath:$scope'];
     if (repoScopedHit != null) return repoScopedHit;
@@ -1807,6 +1890,7 @@ class FakeTransport implements SuperAgentTransport {
       sourceRef: sourceRef,
       targetRef: targetRef ?? baseRef,
       compareMode: compareMode,
+      commitSha: commitSha,
       oldPath: oldPath,
     );
   }
@@ -2235,8 +2319,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reply:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reply-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reply-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reply-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reply-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reply-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reply-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reply-images:${images.length}');
     }
@@ -2299,8 +2404,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reopen:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reopen-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reopen-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reopen-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reopen-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reopen-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reopen-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reopen-images:${images.length}');
     }
@@ -5848,6 +5974,7 @@ class FakeTransport implements SuperAgentTransport {
         'Saving .superagent/launch.json requires explicit confirmation',
       );
     }
+    lastSavedPreviewConfig = config;
     final root = path ?? currentPreviewState?.workspaceRoot ?? '/tmp/workspace';
     currentPreviewState = WorkspacePreviewStateView(
       workspaceRoot: root,

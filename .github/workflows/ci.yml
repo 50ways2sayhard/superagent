@@ -303,8 +303,8 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get --enforce-lockfile
 
-      - name: Build macOS Debug app
-        run: flutter build macos --debug --no-pub
+      - name: Prepare macOS Debug Xcode config
+        run: flutter build macos --config-only --debug --no-pub
 
       - name: Run macOS RunnerTests
         working-directory: clients/gui/macos

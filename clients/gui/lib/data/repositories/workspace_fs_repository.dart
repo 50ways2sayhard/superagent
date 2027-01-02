@@ -30,6 +30,17 @@ abstract interface class WorkspaceFsRepository {
     int? planId,
     String? ticketId,
   });
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -37,6 +48,7 @@ abstract interface class WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -49,6 +61,7 @@ abstract interface class WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   });
@@ -172,6 +185,29 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
   );
 
   @override
+  Future<GitCommitsView> gitCommits({
+    required String path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) => _transport.gitCommits(
+    path: path,
+    scope: scope,
+    baseRef: baseRef,
+    sourceRef: sourceRef,
+    targetRef: targetRef,
+    query: query,
+    limit: limit,
+    planId: planId,
+    ticketId: ticketId,
+  );
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
@@ -179,6 +215,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) => _transport.gitStatus(
@@ -188,6 +225,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     sourceRef: sourceRef,
     targetRef: targetRef,
     compareMode: compareMode,
+    commitSha: commitSha,
     planId: planId,
     ticketId: ticketId,
   );
@@ -202,6 +240,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     String? sourceRef,
     String? targetRef,
     String? compareMode,
+    String? commitSha,
     int? planId,
     String? ticketId,
   }) => _transport.gitDiff(
@@ -213,6 +252,7 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     sourceRef: sourceRef,
     targetRef: targetRef,
     compareMode: compareMode,
+    commitSha: commitSha,
     planId: planId,
     ticketId: ticketId,
   );

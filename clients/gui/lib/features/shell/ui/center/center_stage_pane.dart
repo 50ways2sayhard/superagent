@@ -692,6 +692,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                   roles: b.state.roles,
                                   defaultRole: b.state.defaultRole,
                                   skills: b.state.skills,
+                                  profiles: b.state.profiles,
+                                  modelCatalog: b.state.modelCatalog,
                                 ),
                               );
                               final boardSlice = context.select(
@@ -725,6 +727,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                   roles: govSlice.roles,
                                   defaultRole: govSlice.defaultRole,
                                   skills: govSlice.skills,
+                                  profiles: govSlice.profiles,
+                                  modelCatalog: govSlice.modelCatalog,
                                 ),
                                 board: TicketBoardState(
                                   tickets: boardSlice.tickets,

@@ -281,7 +281,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
   assert.equal(JSON.parse(authLogout.stdout).cleared, true)
 
   // Delete
-  const deleted = await runCli(['integrations', 'delete', 'demo-int'], env)
+  const deleted = await runCli(['integrations', 'delete', 'demo-int', '--yes'], env)
   assert.equal(deleted.code, 0, deleted.stderr)
   assert.match(deleted.stdout, /deleted integration demo-int/)
 })
@@ -327,7 +327,7 @@ test('superagent cron list, save, run, and delete work end to end', async (t) =>
   assert.equal(trigJson.job, 'nightly-audit')
   assert.ok(trigJson.triggerId)
 
-  const deleted = await runCli(['cron', 'delete', 'nightly-audit'], env)
+  const deleted = await runCli(['cron', 'delete', 'nightly-audit', '--yes'], env)
   assert.equal(deleted.code, 0, deleted.stderr)
   assert.match(deleted.stdout, /deleted cron job nightly-audit/)
 })
@@ -378,7 +378,7 @@ test('superagent hooks list, save, runs, logs, retry, and delete work end to end
   const missingRetry = await runCli(['hooks', 'retry', 'HR-missing'], env)
   assert.equal(missingRetry.code, 1)
 
-  const deleted = await runCli(['hooks', 'delete', 'on-plan-done'], env)
+  const deleted = await runCli(['hooks', 'delete', 'on-plan-done', '--yes'], env)
   assert.equal(deleted.code, 0, deleted.stderr)
   assert.match(deleted.stdout, /deleted hook on-plan-done/)
 })
@@ -423,9 +423,9 @@ test('401 and 403 errors from plugin, integrations, cron, and hooks print resour
 
   const [plug401, int403, cron403, hooksRo] = await Promise.all([
     runCli(['plugin', 'logs', 'demo'], badAuthEnv),
-    runCli(['integrations', 'delete', 'demo'], nonAdminEnv),
-    runCli(['cron', 'delete', 'demo'], nonAdminEnv),
-    runCli(['hooks', 'delete', 'demo'], roEnv),
+    runCli(['integrations', 'delete', 'demo', '--yes'], nonAdminEnv),
+    runCli(['cron', 'delete', 'demo', '--yes'], nonAdminEnv),
+    runCli(['hooks', 'delete', 'demo', '--yes'], roEnv),
   ])
 
   assert.equal(plug401.code, 1)

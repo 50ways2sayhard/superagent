@@ -99,6 +99,7 @@ export interface PreviewWorkspaceSnapshot {
   workspaceRoot: string
   configPath: string
   hasLaunchConfig: boolean
+  configError?: string
   autoVerify: boolean
   servers: PreviewServerState[]
   detected: DetectedLaunchServer[]

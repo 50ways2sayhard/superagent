@@ -49,6 +49,7 @@ export interface GitDiffTarget {
   sourceRef?: string
   targetRef?: string
   compareMode?: GitCompareMode
+  commitSha?: string
   prUrl?: string
   note?: string
 }
@@ -93,7 +94,10 @@ export function diffTargetDedupeKey(t: GitDiffTarget): string {
   const target = t.targetRef?.trim() ?? ''
   const mode: GitCompareMode | '' =
     scope === 'compare' ? (t.compareMode === 'two-dot' ? 'two-dot' : 'three-dot') : ''
-  return `${repo}\0${scope}\0${source}\0${target}\0${mode}`
+  const commit = t.commitSha?.trim() ?? ''
+  return commit
+    ? `${repo}\0${scope}\0${source}\0${target}\0${mode}\0${commit}`
+    : `${repo}\0${scope}\0${source}\0${target}\0${mode}`
 }
 
 export function cleanGitDiffTarget(raw: unknown): GitDiffTarget | null {
@@ -116,6 +120,13 @@ export function cleanGitDiffTarget(raw: unknown): GitDiffTarget | null {
     const trimmed = r.targetRef.trim()
     if (!isValidGitRefName(trimmed)) return null
     targetRef = trimmed
+  }
+
+  let commitSha: string | undefined
+  if (typeof r.commitSha === 'string' && r.commitSha.trim()) {
+    const trimmed = r.commitSha.trim()
+    if (!isValidGitRefName(trimmed)) return null
+    commitSha = trimmed
   }
 
   let scope: GitDiffScope
@@ -149,6 +160,7 @@ export function cleanGitDiffTarget(raw: unknown): GitDiffTarget | null {
     ...(sourceRef ? { sourceRef } : {}),
     ...(targetRef ? { targetRef } : {}),
     ...(compareMode ? { compareMode } : {}),
+    ...(commitSha ? { commitSha } : {}),
     ...(prUrl ? { prUrl } : {}),
     ...(note ? { note } : {}),
   }

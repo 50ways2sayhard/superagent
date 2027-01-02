@@ -80,6 +80,7 @@ const GET_ROUTES = new Set([
   'fs/search',
   'fs/git-status',
   'fs/git-refs',
+  'fs/git-commits',
   'fs/diff',
   'workspace/github-repos',
   'issues/list',

@@ -13,6 +13,7 @@ import {
   getPrStatus,
   listDirectories,
   listFsEntries,
+  listGitCommits,
   listGithubRepos,
   listGitRefs,
   listPrReviewThreads,
@@ -225,6 +226,25 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         : out
     },
   },
+  'fs/git-commits': {
+    run: async (d, user, b) => {
+      const out = await listGitCommits({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        scope: typeof b?.scope === 'string' ? b.scope : undefined,
+        baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        sourceRef: typeof b?.sourceRef === 'string' ? b.sourceRef : undefined,
+        targetRef: typeof b?.targetRef === 'string' ? b.targetRef : undefined,
+        query: typeof b?.query === 'string' ? b.query : undefined,
+        limit: typeof b?.limit === 'number' ? b.limit : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+        extraAllowedRoots: resolveExtraDiffRoots(d, user, b),
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
   'fs/git-status': {
     run: async (d, user, b) => {
       const out = await getGitStatus({
@@ -234,6 +254,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         sourceRef: typeof b?.sourceRef === 'string' ? b.sourceRef : undefined,
         targetRef: typeof b?.targetRef === 'string' ? b.targetRef : undefined,
         compareMode: typeof b?.compareMode === 'string' ? b.compareMode : undefined,
+        commitSha: typeof b?.commitSha === 'string' ? b.commitSha : undefined,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
         extraAllowedRoots: resolveExtraDiffRoots(d, user, b),
@@ -254,6 +275,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         sourceRef: typeof b?.sourceRef === 'string' ? b.sourceRef : undefined,
         targetRef: typeof b?.targetRef === 'string' ? b.targetRef : undefined,
         compareMode: typeof b?.compareMode === 'string' ? b.compareMode : undefined,
+        commitSha: typeof b?.commitSha === 'string' ? b.commitSha : undefined,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
         extraAllowedRoots: resolveExtraDiffRoots(d, user, b),

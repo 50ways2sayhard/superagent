@@ -6,6 +6,7 @@ import { parse as parseYaml } from 'yaml'
 import { expandHome } from '../../../src/config/path.ts'
 import type { HookConfig, HookRunView } from '../../../src/protocol/hooks.ts'
 import { type Client, UsageError } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import { duration, line, normalizePlanRef, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { parsePluginTimeoutMs } from './plugin.ts'
@@ -164,8 +165,16 @@ export async function hooks(api: Client, o: Opts, rest: string[] = []): Promise<
 
   if (sub === 'delete') {
     if (!arg || extra.length > 0) {
-      throw new UsageError('superagent hooks delete <id> [--json]')
+      throw new UsageError('superagent hooks delete <id> [--yes] [--json]')
     }
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: `Delete hook "${arg}" permanently?`,
+      nonInteractiveMessage: `Refusing to delete hook "${arg}" without confirmation; re-run with --yes to proceed.`,
+      jsonData: { hook: arg },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ hooks: HookConfig[]; configurable: boolean }>('hooks/delete', {
       id: arg,
     })

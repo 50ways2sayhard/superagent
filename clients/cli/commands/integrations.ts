@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { expandHome } from '../../../src/config/path.ts'
 import { type Client, UsageError } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import { line, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runIntegrationAuth } from './plugin.ts'
@@ -162,8 +163,21 @@ export async function integrations(api: Client, o: Opts, rest: string[] = []): P
 
   if (sub === 'delete') {
     if (!arg || extra.length > 0) {
-      throw new UsageError('superagent integrations delete <id> [--force] [--json]')
+      throw new UsageError('superagent integrations delete <id> [--force] [--yes] [--json]')
     }
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: o.force
+        ? `Force-delete integration "${arg}" permanently (even if active watches reference it)?`
+        : `Delete integration "${arg}" permanently?`,
+      nonInteractiveMessage: `Refusing to delete integration "${arg}" without confirmation; re-run with --yes to proceed.`,
+      jsonData: {
+        integration: arg,
+        ...(o.force ? { force: true } : {}),
+      },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{
       ok: boolean
       deleted: string

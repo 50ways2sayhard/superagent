@@ -265,3 +265,21 @@ test('pi thinking_start emits status-only indicator without prose and captures e
     ],
   )
 })
+
+test('per-assignment effort and read-only overrides apply to pi args', async () => {
+  const { bin, calls } = fakeCli([
+    { stdout: [header, assistant(ready)] },
+    { stdout: [header, assistant(ready)] },
+  ])
+  const adapter = new PiAdapter({ bin, thinkingLevel: 'low' })
+
+  await collect(adapter, ctx({ effort: 'high' }))
+  await collect(adapter, ctx({ permissionMode: 'plan', effort: 'xhigh' }))
+
+  const [run1, run2] = calls()
+  assert.equal(run1.argv[run1.argv.indexOf('--thinking') + 1], 'high')
+  assert.equal(run1.argv.includes('--exclude-tools'), false)
+
+  assert.equal(run2.argv[run2.argv.indexOf('--thinking') + 1], 'xhigh')
+  assert.equal(run2.argv[run2.argv.indexOf('--exclude-tools') + 1], 'edit,write')
+})

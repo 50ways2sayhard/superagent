@@ -815,7 +815,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(detectCancel);
       await tester.pumpAndSettle();
-      expect(await detectFuture, DetectServersDialogOutcome.cancel);
+      expect((await detectFuture).outcome, DetectServersDialogOutcome.cancel);
 
       // 2. Confirm start server dialog
       final startFuture = showConfirmStartServerDialog(
@@ -1746,6 +1746,365 @@ void main() {
     },
   );
 
+  test('WorkspacePreviewStateView.fromJson supports hasLaunchConfig fallback and configError', () {
+    final view = WorkspacePreviewStateView.fromJson({
+      'workspaceRoot': '/repo/demo',
+      'configPath': '/repo/demo/.superagent/launch.json',
+      'hasLaunchConfig': true,
+      'configError': 'Invalid launch.json: SyntaxError',
+      'autoVerify': false,
+      'servers': const [],
+    });
+    expect(view.hasConfig, isTrue);
+    expect(view.configError, 'Invalid launch.json: SyntaxError');
+
+    final emptyErrView = WorkspacePreviewStateView.fromJson({
+      'workspaceRoot': '/repo/demo',
+      'configPath': '/repo/demo/.superagent/launch.json',
+      'hasConfig': true,
+      'configError': '   ',
+      'autoVerify': true,
+      'servers': const [],
+    });
+    expect(emptyErrView.hasConfig, isTrue);
+    expect(emptyErrView.configError, isNull);
+
+    final detectFallback = PreviewDetectResultView.fromJson({
+      'workspaceRoot': '/repo/demo',
+      'hasLaunchConfig': false,
+      'detected': [
+        {
+          'name': 'web',
+          'command': 'npm run dev',
+          'cwd': '.',
+          'port': 5173,
+          'url': 'http://localhost:5173',
+        },
+      ],
+    });
+    expect(detectFallback.hasConfig, isFalse);
+    expect(detectFallback.suggestedConfig.servers.length, 1);
+    expect(detectFallback.suggestedConfig.servers.first.name, 'web');
+  });
+
+  testWidgets(
+    'PreviewTab shows red configError banner, opens launch.json, disables Auto-verify, and shows error in DevServersPopover',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      const errorText = 'Invalid launch.json: Expected property name';
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/broken',
+          configPath: '/repo/broken/.superagent/launch.json',
+          hasConfig: false,
+          configError: errorText,
+          autoVerify: false,
+          servers: [],
+        ),
+      );
+      addTearDown(conn.close);
+
+      String? openedFile;
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: PreviewTab(
+            tabId: 'preview-err',
+            rootPath: '/repo/broken',
+            projectName: 'demo',
+            onOpenFile: (path, {projectName}) => openedFile = path,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Config error banner renders exact error string and opens launch.json
+      expect(
+        find.byKey(const Key('preview.configErrorBanner')),
+        findsOneWidget,
+      );
+      expect(find.textContaining(errorText), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('preview.configError.editButton')));
+      await tester.pumpAndSettle();
+      expect(openedFile, '/repo/broken/.superagent/launch.json');
+
+      // Auto-verify toggle is disabled with tooltip when configError is present
+      final autoVerifySwitch = tester.widget<SaSwitch>(
+        find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+      );
+      expect(autoVerifySwitch.enabled, isFalse);
+      expect(
+        find.byKey(const Key('preview.toolbar.autoVerifyTooltip')),
+        findsOneWidget,
+      );
+
+      // Open DevServersPopover and verify error state replaces generic unconfigured copy
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('preview.devServers.configError')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('preview.devServers.configError')),
+          matching: find.textContaining(errorText),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('尚未配置 dev server'), findsNothing);
+
+      // Tapping editLaunchJson in popover also calls onOpenFile
+      openedFile = null;
+      await tester.tap(
+        find.byKey(const Key('preview.devServers.editLaunchJson')),
+      );
+      await tester.pumpAndSettle();
+      expect(openedFile, '/repo/broken/.superagent/launch.json');
+    },
+  );
+
+  testWidgets(
+    'PreviewTab disables Auto-verify when unconfigured and enables it once launch.json is valid',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/unconfigured',
+          configPath: '/repo/unconfigured/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: false,
+          servers: [],
+        ),
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-unconfigured',
+            rootPath: '/repo/unconfigured',
+            projectName: 'demo',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No configError banner when simply unconfigured
+      expect(find.byKey(const Key('preview.configErrorBanner')), findsNothing);
+
+      // Auto-verify switch is disabled with tooltip
+      final disabledSwitch = tester.widget<SaSwitch>(
+        find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+      );
+      expect(disabledSwitch.enabled, isFalse);
+      expect(
+        find.byKey(const Key('preview.toolbar.autoVerifyTooltip')),
+        findsOneWidget,
+      );
+
+      // Transition to valid config and refresh
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/unconfigured',
+        configPath: '/repo/unconfigured/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: false,
+        servers: [
+          PreviewServerStateView(
+            name: 'web',
+            command: 'npm run dev',
+            cwd: '.',
+            port: 3000,
+            url: 'http://localhost:3000',
+            status: 'stopped',
+            approved: false,
+          ),
+        ],
+      );
+      final cubit = BlocProvider.of<PreviewCubit>(
+        tester.element(find.byKey(const Key('preview.tab.root'))),
+      );
+      await cubit.refresh();
+      await tester.pumpAndSettle();
+
+      final enabledSwitch = tester.widget<SaSwitch>(
+        find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+      );
+      expect(enabledSwitch.enabled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'DetectServersDialog allows unchecking, editing fields inline, adding custom server, validating, and saving customized config',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/monorepo',
+          configPath: '/repo/monorepo/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: false,
+          servers: [],
+        ),
+      );
+      addTearDown(conn.close);
+
+      transport.nextPreviewDetectResult = const PreviewDetectResultView(
+        workspaceRoot: '/repo/monorepo',
+        hasConfig: false,
+        detected: [
+          LaunchServerConfigView(
+            name: 'web',
+            command: 'npm run dev',
+            cwd: 'apps/web',
+            port: 5173,
+            url: 'http://localhost:5173',
+            framework: 'vite',
+          ),
+          LaunchServerConfigView(
+            name: 'api',
+            command: 'npm run start',
+            cwd: 'services/api',
+            port: 4000,
+            url: 'http://localhost:4000',
+            framework: 'node',
+          ),
+        ],
+        suggestedConfig: LaunchConfigView(
+          version: 1,
+          autoVerify: true,
+          servers: [
+            LaunchServerConfigView(
+              name: 'web',
+              command: 'npm run dev',
+              cwd: 'apps/web',
+              port: 5173,
+              url: 'http://localhost:5173',
+              framework: 'vite',
+            ),
+            LaunchServerConfigView(
+              name: 'api',
+              command: 'npm run start',
+              cwd: 'services/api',
+              port: 4000,
+              url: 'http://localhost:4000',
+              framework: 'node',
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-monorepo',
+            rootPath: '/repo/monorepo',
+            projectName: 'demo',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('preview.emptyConfig.detectButton')),
+      );
+      await tester.pumpAndSettle();
+
+      // Uncheck the second detected server ('api', row 1)
+      await tester.tap(
+        find.byKey(const Key('preview.detectDialog.checkbox.1')),
+      );
+      await tester.pumpAndSettle();
+
+      // Edit first server's name, port, cwd, command, and readyPath
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.name.0')),
+        'frontend',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.port.0')),
+        '3001',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.cwd.0')),
+        'apps/frontend',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.command.0')),
+        'pnpm dev --port 3001',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.readyPath.0')),
+        '/health',
+      );
+      await tester.pumpAndSettle();
+
+      // Add a custom server row (row 2)
+      final addBtn = find.byKey(const Key('preview.detectDialog.addCustom'));
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.name.2')),
+        'worker',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.port.2')),
+        'invalid-port',
+      );
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.command.2')),
+        'npm run worker',
+      );
+      await tester.pumpAndSettle();
+
+      // Attempting save with invalid port displays inline validation error
+      final confirmBtn = find.byKey(const Key('preview.detectDialog.confirm'));
+      await tester.ensureVisible(confirmBtn);
+      await tester.tap(confirmBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('preview.detectDialog.validationError')),
+        findsOneWidget,
+      );
+      expect(transport.lastSavedPreviewConfig, isNull);
+
+      // Fix port and confirm save
+      await tester.enterText(
+        find.byKey(const Key('preview.detectDialog.port.2')),
+        '8080',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(confirmBtn);
+      await tester.pumpAndSettle();
+
+      expect(transport.calls, contains('preview/save-config:true'));
+      final saved = transport.lastSavedPreviewConfig;
+      expect(saved, isNotNull);
+      expect(saved!.servers.length, 2);
+      expect(saved.servers[0].name, 'frontend');
+      expect(saved.servers[0].port, 3001);
+      expect(saved.servers[0].cwd, 'apps/frontend');
+      expect(saved.servers[0].command, 'pnpm dev --port 3001');
+      expect(saved.servers[0].readyPath, '/health');
+      expect(saved.servers[0].url, 'http://localhost:3001');
+      expect(saved.servers[1].name, 'worker');
+      expect(saved.servers[1].port, 8080);
+      expect(saved.servers[1].command, 'npm run worker');
+      expect(saved.servers[1].url, 'http://localhost:8080');
+    },
+  );
+
   testWidgets(
     'PreviewTab pauses log transport when isActive becomes false and resumes with backfill when true',
     (tester) async {
@@ -1943,6 +2302,148 @@ void main() {
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
     },
   );
+
+  testWidgets(
+    'DetectServersDialog removes a server row without TextEditingController use-after-dispose error',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/delete-row',
+          configPath: '/repo/delete-row/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: false,
+          servers: [],
+        ),
+      );
+      addTearDown(conn.close);
+
+      transport.nextPreviewDetectResult = const PreviewDetectResultView(
+        workspaceRoot: '/repo/delete-row',
+        hasConfig: false,
+        detected: [
+          LaunchServerConfigView(
+            name: 'web',
+            command: 'npm run dev',
+            cwd: 'apps/web',
+            port: 5173,
+            url: 'http://localhost:5173',
+            framework: 'vite',
+          ),
+          LaunchServerConfigView(
+            name: 'api',
+            command: 'npm run start',
+            cwd: 'services/api',
+            port: 8080,
+            url: 'http://localhost:8080',
+            framework: 'node',
+          ),
+        ],
+        suggestedConfig: LaunchConfigView(
+          version: 1,
+          autoVerify: true,
+          servers: [
+            LaunchServerConfigView(
+              name: 'web',
+              command: 'npm run dev',
+              cwd: 'apps/web',
+              port: 5173,
+              url: 'http://localhost:5173',
+              framework: 'vite',
+            ),
+            LaunchServerConfigView(
+              name: 'api',
+              command: 'npm run start',
+              cwd: 'services/api',
+              port: 8080,
+              url: 'http://localhost:8080',
+              framework: 'node',
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-delete-row',
+            rootPath: '/repo/delete-row',
+            projectName: 'demo',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('preview.emptyConfig.detectButton')),
+      );
+      await tester.pumpAndSettle();
+
+      // Delete first row and ensure no FlutterError is thrown during unmount.
+      await tester.tap(find.byKey(const Key('preview.detectDialog.delete.0')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('preview.detectDialog.card.0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('preview.detectDialog.card.1')),
+        findsNothing,
+      );
+
+      // Confirm saving remaining row succeeds.
+      await tester.tap(find.byKey(const Key('preview.detectDialog.confirm')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(transport.lastSavedPreviewConfig?.servers.length, 1);
+      expect(transport.lastSavedPreviewConfig?.servers.first.name, 'api');
+    },
+  );
+
+  testWidgets('PreviewTab hides configError edit button for non-admin users', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final (:conn, :transport) = await _makeConnectedBloc(
+      admin: false,
+      initialPreviewState: const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/broken',
+        configPath: '/repo/broken/.superagent/launch.json',
+        hasConfig: true,
+        configError: 'Invalid JSON syntax in .superagent/launch.json',
+        autoVerify: false,
+        servers: [],
+      ),
+    );
+    addTearDown(conn.close);
+
+    await tester.pumpWidget(
+      _wrapWithTheme(
+        conn: conn,
+        child: PreviewTab(
+          tabId: 'preview-non-admin-error',
+          rootPath: '/repo/broken',
+          projectName: 'demo',
+          onOpenFile: (path, {projectName}) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('preview.configErrorBanner')), findsOneWidget);
+    expect(
+      find.byKey(const Key('preview.configError.editButton')),
+      findsNothing,
+    );
+  });
 
   test('PreviewCubit.fetchLogs derives lastLogSeq monotonically from returned entries and ignores ahead-by-one nextSeq', () async {
     final transport =
