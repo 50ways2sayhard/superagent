@@ -4,9 +4,12 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/system_fonts.dart';
 import '../../../core/state/async_data_slice.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
@@ -14,12 +17,15 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/copyable_command_chip.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/list_page_scaffold.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/insights_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 export '../state/insights_bloc.dart' show ObservabilitySubTab;
 
@@ -308,6 +314,62 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         ? sortedTickets
         : sortedTickets.take(_initialVisibleTickets).toList();
 
+    final sa = context.saTokens;
+    final monoMuted = buildMonoTextStyle(
+      fontSize: 11.5,
+      height: 1.3,
+      color: sa.onSurfaceVariant,
+    );
+
+    final subTabs = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SegmentedPillControl<ObservabilitySubTab>(
+        key: const Key('shell.observability.subTabs'),
+        selected: effectiveTab,
+        onSelected: _selectTab,
+        items: [
+          const SegmentedPillItem<ObservabilitySubTab>(
+            key: Key('shell.observability.tab.overview'),
+            value: ObservabilitySubTab.overview,
+            label: '概览与成本',
+          ),
+          SegmentedPillItem<ObservabilitySubTab>(
+            key: const Key('shell.observability.tab.health'),
+            value: ObservabilitySubTab.health,
+            label: '健康与自检',
+            trailing: anomalyCount > 0
+                ? Container(
+                    key: const Key('shell.observability.healthAnomalyBadge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 0.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.dangerSurface,
+                      borderRadius: BorderRadius.circular(SaTokens.radiusFull),
+                      border: Border.all(color: tokens.alertBorder),
+                    ),
+                    child: Text(
+                      '$anomalyCount',
+                      style: buildMonoTextStyle(
+                        fontSize: 10,
+                        color: tokens.dangerText,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ).copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  )
+                : null,
+          ),
+          if (isAdmin)
+            const SegmentedPillItem<ObservabilitySubTab>(
+              key: Key('shell.observability.tab.diagnostics'),
+              value: ObservabilitySubTab.diagnostics,
+              label: '队列与事件流',
+            ),
+        ],
+      ),
+    );
+
     return BlocListener<InsightsBloc, InsightsState>(
       listenWhen: (previous, current) =>
           previous.bundleExportNonce != current.bundleExportNonce &&
@@ -318,99 +380,90 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           _copyExportedBundle(bundle);
         }
       },
-      child: StageScrollBody(
-        scrollKey: const Key('shell.observabilityStage'),
-        controller: widget.scrollController,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedPillControl<ObservabilitySubTab>(
-              key: const Key('shell.observability.subTabs'),
-              selected: effectiveTab,
-              onSelected: _selectTab,
-              items: [
-                const SegmentedPillItem<ObservabilitySubTab>(
-                  key: Key('shell.observability.tab.overview'),
-                  value: ObservabilitySubTab.overview,
-                  label: '概览与成本',
-                  icon: FLucideIcons.coins,
-                ),
-                SegmentedPillItem<ObservabilitySubTab>(
-                  key: const Key('shell.observability.tab.health'),
-                  value: ObservabilitySubTab.health,
-                  label: '健康与自检',
-                  icon: FLucideIcons.activity,
-                  trailing: anomalyCount > 0
-                      ? Container(
-                          key: const Key(
-                            'shell.observability.healthAnomalyBadge',
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.dangerSurface,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusLg,
-                            ),
-                            border: Border.all(color: tokens.alertBorder),
-                          ),
-                          child: Text(
-                            '$anomalyCount',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.dangerText,
-                            ),
-                          ),
-                        )
-                      : null,
-                ),
-                if (isAdmin)
-                  const SegmentedPillItem<ObservabilitySubTab>(
-                    key: Key('shell.observability.tab.diagnostics'),
-                    value: ObservabilitySubTab.diagnostics,
-                    label: '队列与事件流',
-                    icon: FLucideIcons.layers,
-                  ),
-              ],
-            ),
+      child: ListPageScaffold(
+        title: '健康与用量',
+        subtitle: '系统运行健康探针、Token 与成本用量以及只读排查工具。',
+        metrics: [
+          ListPageMetric(
+            dotKind: anomalyCount > 0
+                ? SaStatusKind.blocked
+                : (hubStatus != null
+                      ? SaStatusKind.verified
+                      : SaStatusKind.idle),
+            count: anomalyCount,
+            label: anomalyCount > 0 ? '项异常告警' : '异常告警',
+            countColor: anomalyCount > 0 ? sa.error : sa.secondary,
           ),
-          const SizedBox(height: 16),
-          if (effectiveTab == ObservabilitySubTab.overview)
-            ..._buildOverviewTab(
-              context: context,
-              theme: theme,
-              usageSlice: insights.usageSlice,
-              showKpiSkeleton: showKpiSkeleton,
-              sortedTickets: sortedTickets,
-              visibleTickets: visibleTickets,
-            )
-          else if (effectiveTab == ObservabilitySubTab.health)
-            ..._buildHealthTab(
-              context: context,
-              theme: theme,
-              conn: conn,
-              insights: insights,
-              hubStatus: hubStatus,
-              statusItems: visibleStatusItems,
-              isAdmin: isAdmin,
-            )
-          else if (isAdmin)
-            ..._buildDiagnosticsTab(
-              context: context,
-              theme: theme,
-              insights: insights,
-            ),
+          ListPageMetric(
+            count: usage.runs,
+            label: '运行轮次',
+            countColor: sa.onSurface,
+          ),
+          ListPageMetric(
+            count: sortedTickets.length,
+            label: '有消耗工单',
+            countColor: sa.onSurface,
+          ),
         ],
+        summaryTrailing: Text(
+          '\$${usage.costUsd.toStringAsFixed(4)} · ${formatTokenCount(usage.inputTokens + usage.outputTokens)} Token',
+          style: monoMuted.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        filterBar: subTabs,
+        bodyBuilder: (_, layout) => ListView(
+          key: const Key('shell.observabilityStage'),
+          controller: widget.scrollController,
+          padding: EdgeInsets.fromLTRB(
+            layout.outerPad,
+            0,
+            layout.outerPad,
+            layout.outerPad,
+          ),
+          children: [
+            ListPageScaffold.centered(
+              1020,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (effectiveTab == ObservabilitySubTab.overview)
+                    ..._buildOverviewTab(
+                      context: context,
+                      theme: theme,
+                      usageSlice: insights.usageSlice,
+                      showKpiSkeleton: showKpiSkeleton,
+                      sortedTickets: sortedTickets,
+                      visibleTickets: visibleTickets,
+                    )
+                  else if (effectiveTab == ObservabilitySubTab.health)
+                    ..._buildHealthTab(
+                      context: context,
+                      theme: theme,
+                      conn: conn,
+                      insights: insights,
+                      hubStatus: hubStatus,
+                      statusItems: visibleStatusItems,
+                      isAdmin: isAdmin,
+                    )
+                  else if (isAdmin)
+                    ..._buildDiagnosticsTab(
+                      context: context,
+                      theme: theme,
+                      insights: insights,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   List<Widget> _buildOverviewTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required AsyncDataSlice<UsageSummaryView> usageSlice,
     required bool showKpiSkeleton,
     required List<TicketUsageItem> sortedTickets,
@@ -433,7 +486,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               _KpiCard(
                 label: '运行轮次',
                 value: '${usage.runs} 次',
-                icon: FLucideIcons.play,
+                icon: LucideIcons.play,
                 isLoading: showSkeleton,
                 skeletonKey: const Key('shell.observability.kpiSkeleton.runs'),
                 skeletonWidth: 64,
@@ -442,7 +495,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 label: '输入 / 输出 Token',
                 value:
                     '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
-                icon: FLucideIcons.cpu,
+                icon: LucideIcons.cpu,
                 isLoading: showSkeleton,
                 skeletonKey: const Key(
                   'shell.observability.kpiSkeleton.tokens',
@@ -452,7 +505,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               _KpiCard(
                 label: '累计花费',
                 value: '\$${usage.costUsd.toStringAsFixed(4)}',
-                icon: FLucideIcons.coins,
+                icon: LucideIcons.coins,
                 isLoading: showSkeleton,
                 skeletonKey: const Key('shell.observability.kpiSkeleton.cost'),
                 skeletonWidth: 84,
@@ -460,7 +513,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               _KpiCard(
                 label: '总耗时',
                 value: formatDurationHuman(usage.durationMs),
-                icon: FLucideIcons.clock,
+                icon: LucideIcons.clock,
                 isLoading: showSkeleton,
                 skeletonKey: const Key(
                   'shell.observability.kpiSkeleton.duration',
@@ -492,64 +545,89 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               ],
             ),
             const SizedBox(height: 8),
-            for (final t in visibleTickets)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: FCard(
-                  key: Key('shell.observability.ticketUsage.${t.ticketId}'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                t.title != null && t.title!.trim().isNotEmpty
-                                    ? '${t.title!.trim()} (${t.ticketId})'
-                                    : t.ticketId,
-                                style: theme.typography.body.sm.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              Text(
-                                '${t.runs} 轮 · ${formatTokenCount(t.inputTokens + t.outputTokens)} Token · ${formatDurationHuman(t.durationMs)} · \$${t.costUsd.toStringAsFixed(4)}',
-                                style: theme.typography.body.xs.copyWith(
-                                  color: theme.colors.mutedForeground,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        FButton(
-                          key: Key(
-                            'shell.observability.jumpTicket.${t.ticketId}',
-                          ),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => _openTicket(context, t.ticketId),
-                          child: const Text('查看工单 →'),
-                        ),
-                      ],
-                    ),
-                  ),
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: context.saTokens.outlineVariant),
                 ),
               ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final t in visibleTickets)
+                    Container(
+                      key: Key('shell.observability.ticketUsage.${t.ticketId}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: context.saTokens.outlineVariant,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  t.title != null && t.title!.trim().isNotEmpty
+                                      ? '${t.title!.trim()} (${t.ticketId})'
+                                      : t.ticketId,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: SaTypography.weightMedium,
+                                    color: context.saTokens.onSurface,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${t.runs} 轮 · ${formatTokenCount(t.inputTokens + t.outputTokens)} Token · ${formatDurationHuman(t.durationMs)} · \$${t.costUsd.toStringAsFixed(4)}',
+                                  style: buildMonoTextStyle(
+                                    fontSize: 11.5,
+                                    color: context.saTokens.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SaButton.custom(
+                            key: Key(
+                              'shell.observability.jumpTicket.${t.ticketId}',
+                            ),
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPressed: () => _openTicket(context, t.ticketId),
+                            child: const Text('查看工单 →'),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
             if (sortedTickets.length > _initialVisibleTickets) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 10),
               Align(
                 alignment: Alignment.centerLeft,
-                child: FButton(
+                child: SaButton.custom(
                   key: const Key('shell.observability.toggleAllTickets'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() {
+                  onPressed: () => setState(() {
                     _showAllTickets = !_showAllTickets;
                   }),
                   child: Text(
@@ -599,7 +677,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
   List<Widget> _buildHealthTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required HubConnectionState conn,
     required InsightsState insights,
     required HubStatus? hubStatus,
@@ -650,26 +728,28 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           ),
         )
       else if (statusItems.isEmpty)
-        FCard(
+        Container(
           key: const Key('shell.observability.healthyCard'),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Icon(
-                  FLucideIcons.circleCheck,
-                  size: 18,
-                  color: theme.colors.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '系统运行正常 · 当前无超时或卡滞任务',
-                    style: theme.typography.body.sm,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: context.saTokens.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+            border: Border.all(color: context.saTokens.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              const SaStatusDot(kind: SaStatusKind.verified, size: 7),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '系统运行正常 · 当前无超时或卡滞任务',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: context.saTokens.onSurface,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         )
       else
@@ -695,24 +775,24 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.debugRefresh'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isDebugLoading
+              onPressed: insights.isDebugLoading
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugRefreshed(),
                     ),
               child: Text(insights.isDebugLoading ? '刷新中...' : '刷新排查数据'),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.exportBundleMd'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isExportingBundle
+              onPressed: insights.isExportingBundle
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugBundleExported(format: 'markdown'),
@@ -721,12 +801,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 insights.isExportingBundle ? '导出中...' : '复制脱敏诊断包 (Markdown)',
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.exportBundleJson'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.ghost,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isExportingBundle
+              onPressed: insights.isExportingBundle
                   ? null
                   : () => context.read<InsightsBloc>().add(
                       const InsightsDebugBundleExported(format: 'json'),
@@ -769,7 +849,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     required HubStatusItem item,
     required HubConnectionState conn,
     required InsightsState insights,
-    required FThemeData theme,
+    required AppThemeData theme,
     required bool isAdmin,
   }) {
     final actions = <CompactActionItem>[
@@ -777,17 +857,17 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.jump.${item.ticketId}'),
           label: '查看工单 →',
-          icon: FLucideIcons.arrowUpRight,
-          variant: FButtonVariant.ghost,
+          icon: LucideIcons.arrowUpRight,
+          variant: SaButtonVariant.ghost,
           onPress: () => _openTicket(context, item.ticketId!),
         ),
       if (isAdmin && item.kind == 'hub_paused')
         CompactActionItem(
           key: const Key('shell.health.resumeHub'),
           label: conn.isTogglingPause ? '恢复中…' : '恢复运行',
-          icon: FLucideIcons.play,
+          icon: LucideIcons.play,
           isBusy: conn.isTogglingPause,
-          variant: FButtonVariant.outline,
+          variant: SaButtonVariant.outline,
           onPress: conn.isTogglingPause
               ? null
               : () => context.read<ConnectionBloc>().add(
@@ -798,8 +878,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.retry.${item.id}'),
           label: '重试',
-          icon: FLucideIcons.rotateCcw,
-          variant: FButtonVariant.outline,
+          icon: LucideIcons.rotateCcw,
+          variant: SaButtonVariant.outline,
           onPress: insights.isSaving
               ? null
               : () => context.read<InsightsBloc>().add(
@@ -812,8 +892,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
         CompactActionItem(
           key: Key('shell.health.dismiss.${item.id}'),
           label: '忽略',
-          icon: FLucideIcons.eyeOff,
-          variant: FButtonVariant.ghost,
+          icon: LucideIcons.eyeOff,
+          variant: SaButtonVariant.ghost,
           onPress: insights.isSaving
               ? null
               : () => _scheduleHealthDismiss(context, item),
@@ -823,7 +903,8 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: FCard(
+      child: SaCard(
+        padding: EdgeInsets.zero,
         key: Key('shell.health.item.${item.id ?? item.kind}'),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -838,7 +919,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  FLucideIcons.triangleAlert,
+                  LucideIcons.triangleAlert,
                   size: 16,
                   color: theme.colors.destructive,
                 ),
@@ -882,7 +963,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 
   List<Widget> _buildDiagnosticsTab({
     required BuildContext context,
-    required FThemeData theme,
+    required AppThemeData theme,
     required InsightsState insights,
   }) {
     return [
@@ -900,12 +981,12 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               ),
             ),
           ),
-          FButton(
+          SaButton.custom(
             key: const Key('shell.observability.diagnosticsRefresh'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: insights.isDebugLoading
+            onPressed: insights.isDebugLoading
                 ? null
                 : () => context.read<InsightsBloc>().add(
                     const InsightsDebugRefreshed(includeDoctor: false),
@@ -1032,7 +1113,8 @@ class _DoctorCard extends StatelessWidget {
         onRetry: onRefresh,
       );
     }
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.observability.doctorCard'),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1091,12 +1173,12 @@ class _DoctorCard extends StatelessWidget {
                         minWidth: AppVisualTokens.minTargetSize,
                         minHeight: AppVisualTokens.minTargetSize,
                       ),
-                      child: FButton(
+                      child: SaButton.custom(
                         key: const Key('shell.observability.doctorRefresh'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: onRefresh,
+                        onPressed: onRefresh,
                         child: const Text('重新检查'),
                       ),
                     ),
@@ -1108,8 +1190,8 @@ class _DoctorCard extends StatelessWidget {
                 children: [
                   Icon(
                     data.ok
-                        ? FLucideIcons.circleCheck
-                        : FLucideIcons.triangleAlert,
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.triangleAlert,
                     size: 16,
                     color: data.ok
                         ? statusToneColors(StatusTone.success, tokens).color
@@ -1512,7 +1594,8 @@ class _QueuesCard extends StatelessWidget {
     final displayTotal = math.max(matchingTotal, activeItems.length);
     final hasMore = data != null && matchingTotal > activeItems.length;
 
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: const Key('shell.observability.queuesCard'),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1545,14 +1628,14 @@ class _QueuesCard extends StatelessWidget {
               runSpacing: 6,
               children: [
                 for (final (label, value) in _queueFilterOptions)
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.observability.queueFilter.$value'),
                     variant: selectedQueue == value
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : () => onSelectQueue(value),
+                    onPressed: isLoading ? null : () => onSelectQueue(value),
                     child: Text(label),
                   ),
               ],
@@ -1563,14 +1646,14 @@ class _QueuesCard extends StatelessWidget {
               runSpacing: 6,
               children: [
                 for (final (label, value) in _queueStateFilterOptions)
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.observability.queueStateFilter.$value'),
                     variant: selectedState == value
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.primary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : () => onSelectState(value),
+                    onPressed: isLoading ? null : () => onSelectState(value),
                     child: Text(label),
                   ),
               ],
@@ -1677,11 +1760,11 @@ class _QueuesCard extends StatelessWidget {
                           ),
                         ),
                         if (item.ticketId != null && item.ticketId!.isNotEmpty)
-                          FButton(
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
+                          SaButton.custom(
+                            variant: SaButtonVariant.ghost,
+                            size: SaButtonSize.xs,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: () => onOpenTicket(item.ticketId!),
+                            onPressed: () => onOpenTicket(item.ticketId!),
                             child: const Text('查看工单 →'),
                           ),
                       ],
@@ -1689,12 +1772,12 @@ class _QueuesCard extends StatelessWidget {
                   ),
                 if (hasMore) ...[
                   const SizedBox(height: 4),
-                  FButton(
+                  SaButton.custom(
                     key: const Key('shell.observability.queuesLoadMore'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: isLoading ? null : onLoadMore,
+                    onPressed: isLoading ? null : onLoadMore,
                     child: Text(
                       isLoading
                           ? '加载中...'
@@ -1819,16 +1902,16 @@ class _JournalSectionState extends State<_JournalSection> {
           runSpacing: 6,
           children: [
             for (final (label, prefix) in _journalFilterOptions)
-              FButton(
+              SaButton.custom(
                 key: Key(
                   'shell.observability.journalFilter.${prefix.isEmpty ? 'all' : prefix}',
                 ),
                 variant: widget.selectedPrefix == prefix
-                    ? FButtonVariant.primary
-                    : FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+                    ? SaButtonVariant.primary
+                    : SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.isLoading
+                onPressed: widget.isLoading
                     ? null
                     : () => widget.onSelectPrefix(prefix),
                 child: Text(label),
@@ -1845,41 +1928,40 @@ class _JournalSectionState extends State<_JournalSection> {
               constraints: const BoxConstraints(maxWidth: 240),
               child: Semantics(
                 label: '按工单 ID 筛选',
-                child: FTextField(
+                child: SaTextField(
                   key: const Key('shell.observability.journalTicketFilter'),
-                  control: FTextFieldControl.managed(
-                    controller: _ticketIdCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
+                  controller: _ticketIdCtrl,
+                  onChanged: (_) => setState(() {}),
                   hint: '按工单 ID 筛选（如 T-101）',
-                  onSubmit: (_) {
+                  onSubmitted: (_) {
                     if (!widget.isLoading) _applyTicketFilter();
                   },
                 ),
               ),
             ),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.journalTicketApply'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isLoading ? null : _applyTicketFilter,
+              onPressed: widget.isLoading ? null : _applyTicketFilter,
               child: const Text('筛选工单'),
             ),
             if (hasActiveTicketText)
-              FButton(
+              SaButton.custom(
                 key: const Key('shell.observability.journalTicketClear'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.xs,
+                variant: SaButtonVariant.ghost,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: widget.isLoading ? null : _clearTicketFilter,
+                onPressed: widget.isLoading ? null : _clearTicketFilter,
                 child: const Text('清除'),
               ),
           ],
         ),
         const SizedBox(height: 10),
         if (widget.isLoading && journal == null)
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             key: const Key('shell.observability.journalSection.loading'),
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -1923,7 +2005,8 @@ class _JournalSectionState extends State<_JournalSection> {
             onRetry: widget.onRetry,
           )
         else if (entries.isEmpty)
-          FCard(
+          SaCard(
+            padding: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Text(
@@ -1942,12 +2025,12 @@ class _JournalSectionState extends State<_JournalSection> {
             ),
           if (hasMore) ...[
             const SizedBox(height: 4),
-            FButton(
+            SaButton.custom(
               key: const Key('shell.observability.journalLoadMore'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
+              variant: SaButtonVariant.outline,
+              size: SaButtonSize.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.isLoading ? null : widget.onLoadMore,
+              onPressed: widget.isLoading ? null : widget.onLoadMore,
               child: Text(
                 widget.isLoading
                     ? '加载中...'
@@ -1962,12 +2045,13 @@ class _JournalSectionState extends State<_JournalSection> {
 
   Widget _buildJournalEntryCard(
     BuildContext context,
-    FThemeData theme,
+    AppThemeData theme,
     AppVisualTokens tokens,
     TraceEntryView e,
   ) {
     final isExpanded = _expandedSeqs.contains(e.seq);
-    return FCard(
+    return SaCard(
+      padding: EdgeInsets.zero,
       key: Key('shell.observability.journalEntry.${e.seq}'),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2003,14 +2087,14 @@ class _JournalSectionState extends State<_JournalSection> {
                   ),
                 ),
                 if (e.data.isNotEmpty)
-                  FButton(
+                  SaButton.custom(
                     key: Key(
                       'shell.observability.journalEntry.toggle.${e.seq}',
                     ),
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() {
+                    onPressed: () => setState(() {
                       if (isExpanded) {
                         _expandedSeqs.remove(e.seq);
                       } else {
@@ -2022,11 +2106,11 @@ class _JournalSectionState extends State<_JournalSection> {
                     ),
                   ),
                 if (e.ticketId != null && e.ticketId!.isNotEmpty)
-                  FButton(
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                  SaButton.custom(
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: () => widget.onOpenTicket(e.ticketId!),
+                    onPressed: () => widget.onOpenTicket(e.ticketId!),
                     child: const Text('查看工单 →'),
                   ),
               ],
@@ -2084,40 +2168,46 @@ class _KpiCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    return SizedBox(
-      width: 210,
-      child: FCard(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final sa = context.saTokens;
+    return Container(
+      width: 224,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: sa.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(SaTokens.radiusDefault),
+        border: Border.all(color: sa.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(icon, size: 14, color: theme.colors.mutedForeground),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              if (isLoading)
-                KpiValueSkeleton(key: skeletonKey, width: skeletonWidth)
-              else
-                Text(
-                  value,
-                  style: theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+              Icon(icon, size: 13.5, color: sa.onSurfaceVariant),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: sa.onSurfaceVariant,
+                  height: 1.3,
                 ),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          if (isLoading)
+            KpiValueSkeleton(key: skeletonKey, width: skeletonWidth)
+          else
+            Text(
+              value,
+              style: buildMonoTextStyle(
+                fontSize: 17,
+                color: sa.onSurface,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+        ],
       ),
     );
   }

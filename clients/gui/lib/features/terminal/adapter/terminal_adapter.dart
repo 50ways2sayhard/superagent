@@ -1,7 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import 'terminal_adapter_stub.dart'
     if (dart.library.ffi) 'terminal_adapter_native.dart'
@@ -21,7 +22,7 @@ abstract class TerminalEmulatorAdapter {
   void writeBytes(Uint8List bytes);
   void clear();
   void applyStyle({
-    required FThemeData theme,
+    required AppThemeData theme,
     String? monoFontFamily,
     required double monoFontSize,
   });

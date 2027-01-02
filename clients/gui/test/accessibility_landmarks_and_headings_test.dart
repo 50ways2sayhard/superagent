@@ -2,7 +2,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -22,9 +22,11 @@ import 'package:superagent_gui/features/terminal/state/terminal_session_registry
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
 Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
-    home: FTheme(
+    home: AppTheme(
       data: systemCjkLightDesktopTheme,
       child: Scaffold(body: child),
     ),
@@ -296,19 +298,18 @@ void main() {
     test('buildShellDocumentTitle formats context-aware titles cleanly', () {
       expect(
         buildShellDocumentTitle(section: NavSection.workbench),
-        '对话 - SuperAgent',
+        '主会话 - SuperAgent',
       );
       expect(
         buildShellDocumentTitle(
           section: NavSection.work,
           boardViewMode: 'kanban',
         ),
-        '工作 · 看板 - SuperAgent',
+        '任务 · 看板 - SuperAgent',
       );
       expect(
         buildShellDocumentTitle(
-          section: NavSection.work,
-          boardViewMode: 'plans',
+          section: NavSection.plans,
           activePlanTitle: '无障碍改造计划',
         ),
         '无障碍改造计划 · 计划 - SuperAgent',
@@ -320,7 +321,7 @@ void main() {
           openTicketLabel: 'TK-42',
           openTicketTitle: '修复导航地标',
         ),
-        'TK-42 修复导航地标 · 工作 - SuperAgent',
+        'TK-42 修复导航地标 · 任务 - SuperAgent',
       );
       expect(
         buildShellDocumentTitle(section: NavSection.general),
@@ -345,12 +346,16 @@ void main() {
         return titles.last.title;
       }
 
-      expect(currentTitle(), '对话 - SuperAgent');
+      expect(currentTitle(), '主会话 - SuperAgent');
 
       app.layoutCubit.selectSection(NavSection.work);
       await tester.pumpAndSettle();
-      expect(currentTitle(), startsWith('工作 · '));
+      expect(currentTitle(), startsWith('任务 · '));
       expect(currentTitle(), endsWith('- SuperAgent'));
+
+      app.layoutCubit.selectSection(NavSection.plans);
+      await tester.pumpAndSettle();
+      expect(currentTitle(), '计划 - SuperAgent');
 
       app.layoutCubit.selectSection(NavSection.general);
       await tester.pumpAndSettle();
@@ -437,8 +442,8 @@ void main() {
           await tester.pumpWidget(
             _wrapWithTheme(
               Builder(
-                builder: (ctx) => FButton(
-                  onPress: () => showConfirmActionDialog(
+                builder: (ctx) => SaButton.custom(
+                  onPressed: () => showConfirmActionDialog(
                     ctx,
                     title: '确认删除项目？',
                     description: '此操作不可撤销。',
@@ -520,8 +525,8 @@ void main() {
               ],
               child: _wrapWithTheme(
                 Builder(
-                  builder: (ctx) => FButton(
-                    onPress: () => showGovernanceEditorDialog(
+                  builder: (ctx) => SaButton.custom(
+                    onPressed: () => showGovernanceEditorDialog(
                       ctx,
                       title: '新建角色',
                       dialogKey: const Key('test.gov.roleEditor'),
@@ -560,8 +565,8 @@ void main() {
           await tester.pumpWidget(
             _wrapWithTheme(
               Builder(
-                builder: (ctx) => FButton(
-                  onPress: () => showKeyboardShortcutsDialog(ctx),
+                builder: (ctx) => SaButton.custom(
+                  onPressed: () => showKeyboardShortcutsDialog(ctx),
                   child: const Text('快捷键'),
                 ),
               ),

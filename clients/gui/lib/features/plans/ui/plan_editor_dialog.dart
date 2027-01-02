@@ -1,7 +1,9 @@
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../core/theme/app_theme.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -11,6 +13,10 @@ import '../../../core/widgets/form_error_banner.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
 
 class _EditableStep {
   final TextEditingController keyCtrl;
@@ -55,10 +61,10 @@ Future<void> showPlanEditorDialog(
   final plansBloc = context.read<PlansBloc>();
   plansBloc.add(const PlanSaveErrorCleared());
 
-  await showFDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
+    builder: (dialogCtx) => BlocProvider.value(
       value: plansBloc,
       child: Semantics(
         role: SemanticsRole.dialog,
@@ -67,15 +73,13 @@ Future<void> showPlanEditorDialog(
         scopesRoute: true,
         namesRoute: true,
         label: existing != null ? '编辑计划' : '新建计划',
-        child: FDialog(
-          style: style,
-          animation: animation,
+        child: SaDialog.custom(
           constraints: responsiveDialogConstraints(
             dialogCtx,
             minWidth: 520,
             maxWidth: 740,
           ),
-          builder: (_, _) => _PlanEditorDialog(
+          child: _PlanEditorDialog(
             existing: existing,
             projects: projects,
             roles: roles,
@@ -399,113 +403,114 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                     borderRadius: AppVisualTokens.radiusSm,
                                   ),
                                 ],
-                                FTextField(
+                                SaTextField(
                                   key: const Key('plans.editor.titleField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _titleCtrl,
-                                  ),
-                                  label: const Text('计划标题 *'),
+                                  controller: _titleCtrl,
+                                  labelWidget: const Text('计划标题 *'),
                                   hint: '例如：登录鉴权模块重构',
                                 ),
                                 const SizedBox(height: 10),
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: FTextField(
+                                      child: SaTextField(
                                         key: const Key(
                                           'plans.editor.slugField',
                                         ),
-                                        control: FTextFieldControl.managed(
-                                          controller: _slugCtrl,
-                                        ),
-                                        label: const Text('短标识 slug'),
+                                        controller: _slugCtrl,
+                                        labelWidget: const Text('短标识 slug'),
                                         hint: 'auth-refactor',
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: FSelect<String>(
+                                      child: SaSelect<String>(
                                         key: const Key(
                                           'plans.editor.projectDropdown',
                                         ),
-                                        label: const Text('归属项目（可选）'),
-                                        hint: '无归属项目',
+                                        labelWidget: const Text('归属项目（可选）'),
+                                        placeholder: '无归属项目',
                                         clearable: true,
-                                        items: {
-                                          for (final p in widget.projects)
-                                            p.name: p.name,
-                                        },
-                                        control: FSelectControl.lifted(
-                                          value:
-                                              widget.projects.any(
-                                                (p) =>
-                                                    p.name == _selectedProject,
-                                              )
-                                              ? _selectedProject
-                                              : null,
-                                          onChange: (v) => setState(
-                                            () => _selectedProject = v,
-                                          ),
+                                        options: [
+                                          for (final entry in ({
+                                            for (final p in widget.projects)
+                                              p.name: p.name,
+                                          }).entries)
+                                            SaSelectOption<String>(
+                                              value: entry.value,
+                                              label: entry.key,
+                                            ),
+                                        ],
+                                        value:
+                                            widget.projects.any(
+                                              (p) => p.name == _selectedProject,
+                                            )
+                                            ? _selectedProject
+                                            : null,
+                                        onChangedNullable: (v) => setState(
+                                          () => _selectedProject = v,
                                         ),
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: FSelect<String>(
+                                      child: SaSelect<String>(
                                         key: const Key(
                                           'plans.editor.orchestratorRole',
                                         ),
-                                        label: const Text('编排角色（可选）'),
-                                        hint: '默认',
+                                        labelWidget: const Text('编排角色（可选）'),
+                                        placeholder: '默认',
                                         clearable: true,
-                                        items: {
-                                          for (final r in widget.roles)
-                                            r.name: r.name,
-                                        },
-                                        control: FSelectControl.lifted(
-                                          value:
-                                              widget.roles.any(
-                                                (r) =>
-                                                    r.name ==
-                                                    _selectedOrchestratorRole,
-                                              )
-                                              ? _selectedOrchestratorRole
-                                              : null,
-                                          onChange: (v) => setState(
-                                            () => _selectedOrchestratorRole = v,
-                                          ),
+                                        options: [
+                                          for (final entry in ({
+                                            for (final r in widget.roles)
+                                              r.name: r.name,
+                                          }).entries)
+                                            SaSelectOption<String>(
+                                              value: entry.value,
+                                              label: entry.key,
+                                            ),
+                                        ],
+                                        value:
+                                            widget.roles.any(
+                                              (r) =>
+                                                  r.name ==
+                                                  _selectedOrchestratorRole,
+                                            )
+                                            ? _selectedOrchestratorRole
+                                            : null,
+                                        onChangedNullable: (v) => setState(
+                                          () => _selectedOrchestratorRole = v,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                FTextField(
+                                SaTextField(
                                   key: const Key('plans.editor.summaryField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _summaryCtrl,
-                                  ),
-                                  label: const Text('简短摘要'),
+                                  controller: _summaryCtrl,
+                                  labelWidget: const Text('简短摘要'),
                                 ),
                                 const SizedBox(height: 10),
-                                FTextField.multiline(
+                                SaTextField(
                                   key: const Key('plans.editor.bodyField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _bodyCtrl,
-                                  ),
-                                  label: const Text('方案正文（Markdown）'),
+                                  controller: _bodyCtrl,
+                                  labelWidget: const Text('方案正文（Markdown）'),
                                   minLines: 5,
                                   maxLines: 10,
                                 ),
                                 const SizedBox(height: 8),
-                                FCheckbox(
+                                SaCheckbox(
                                   key: const Key('plans.editor.syncCheckbox'),
-                                  label: const Text(
+                                  labelWidget: const Text(
                                     '变更时同步导出到项目 .superagent/plans/<slug>.md',
                                   ),
                                   value: _syncToProjectFile,
-                                  onChange: (v) =>
-                                      setState(() => _syncToProjectFile = v),
+                                  onChanged: (raw) {
+                                    final v = raw ?? false;
+                                    setState(() => _syncToProjectFile = v);
+                                  },
                                 ),
                                 const SizedBox(height: 14),
                                 Row(
@@ -519,14 +524,14 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                                             ),
                                       ),
                                     ),
-                                    FButton(
+                                    SaButton.custom(
                                       key: const Key(
                                         'plans.editor.addStepButton',
                                       ),
-                                      variant: FButtonVariant.outline,
-                                      size: FButtonSizeVariant.xs,
+                                      variant: SaButtonVariant.outline,
+                                      size: SaButtonSize.xs,
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: _addStep,
+                                      onPressed: _addStep,
                                       child: const Text('+ 添加步骤'),
                                     ),
                                   ],
@@ -543,11 +548,11 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          FButton(
+                          SaButton.custom(
                             key: const Key('plans.editor.cancelButton'),
-                            variant: FButtonVariant.outline,
+                            variant: SaButtonVariant.outline,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving
+                            onPressed: isSaving
                                 ? null
                                 : () {
                                     ctx.read<PlansBloc>().add(
@@ -558,11 +563,11 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
+                          SaButton.custom(
                             key: const Key('plans.editor.saveButton'),
-                            variant: FButtonVariant.primary,
+                            variant: SaButtonVariant.primary,
                             mainAxisSize: MainAxisSize.min,
-                            onPress: isSaving ? null : _submit,
+                            onPressed: isSaving ? null : _submit,
                             child: Text(
                               isSaving
                                   ? (isEdit ? '保存中…' : '创建中…')
@@ -607,39 +612,41 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
             children: [
               SizedBox(
                 width: 72,
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: step.keyCtrl,
-                    onChange: (_) => setState(() {}),
-                  ),
+                child: SaTextField(
+                  controller: step.keyCtrl,
+                  onChanged: (_) => setState(() {}),
                   enabled: !step.isBound,
-                  label: const Text('编号'),
+                  labelWidget: const Text('编号'),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: step.titleCtrl,
-                  ),
-                  label: const Text('步骤标题 *'),
+                child: SaTextField(
+                  controller: step.titleCtrl,
+                  labelWidget: const Text('步骤标题 *'),
                 ),
               ),
               const SizedBox(width: 8),
               SizedBox(
                 width: 140,
-                child: FSelect<String>(
+                child: SaSelect<String>(
                   key: Key('plans.editor.stepRoleDropdown.$index'),
-                  label: const Text('角色'),
-                  hint: '自动分配',
+                  labelWidget: const Text('角色'),
+                  placeholder: '自动分配',
                   clearable: true,
-                  items: {for (final r in widget.roles) r.name: r.name},
-                  control: FSelectControl.lifted(
-                    value: widget.roles.any((r) => r.name == step.role)
-                        ? step.role
-                        : null,
-                    onChange: (v) => setState(() => step.role = v),
-                  ),
+                  options: [
+                    for (final entry in ({
+                      for (final r in widget.roles) r.name: r.name,
+                    }).entries)
+                      SaSelectOption<String>(
+                        value: entry.value,
+                        label: entry.key,
+                      ),
+                  ],
+                  value: widget.roles.any((r) => r.name == step.role)
+                      ? step.role
+                      : null,
+                  onChangedNullable: (v) => setState(() => step.role = v),
                 ),
               ),
               const SizedBox(width: 4),
@@ -647,7 +654,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                 AppTooltip(
                   message: '已关联工单 ${step.boundTicketId}，不可删除',
                   child: Icon(
-                    FLucideIcons.lock,
+                    LucideIcons.lock,
                     size: 16,
                     color: theme.colors.mutedForeground,
                   ),
@@ -655,17 +662,17 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
               else
                 AppIconButton(
                   semanticLabel: '删除步骤',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
                   onPress: () => _removeStep(index),
-                  child: const Icon(FLucideIcons.trash2, size: 15),
+                  child: const Icon(LucideIcons.trash2, size: 15),
                 ),
             ],
           ),
           const SizedBox(height: 8),
-          FTextField.multiline(
-            control: FTextFieldControl.managed(controller: step.descCtrl),
-            label: const Text('任务说明与验收要点（可选）'),
+          SaTextField(
+            controller: step.descCtrl,
+            labelWidget: const Text('任务说明与验收要点（可选）'),
             minLines: 1,
             maxLines: 3,
           ),

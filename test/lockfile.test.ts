@@ -20,6 +20,8 @@ interface PackageLock {
 }
 
 interface Pubspec {
+  name?: string
+  workspace?: unknown
   dependencies?: Record<string, unknown>
   dev_dependencies?: Record<string, unknown>
 }
@@ -56,6 +58,7 @@ interface WorkflowStep {
   name?: unknown
   uses?: unknown
   run?: unknown
+  env?: Record<string, unknown>
   'working-directory'?: unknown
   with?: Record<string, unknown>
 }
@@ -396,6 +399,112 @@ function validateWorkflowFlutterWiring(
   return flutterStepCount
 }
 
+function validateReleasePublishWorkflow(workflowContent: string): void {
+  const workflow = parseYaml(workflowContent) as WorkflowDocument | null
+  assert.ok(
+    workflow && typeof workflow === 'object' && workflow.jobs && typeof workflow.jobs === 'object',
+    '.github/workflows/release.yml must be a valid workflow YAML defining a jobs map',
+  )
+
+  const publishJob = workflow.jobs.publish
+  assert.ok(
+    publishJob && typeof publishJob === 'object' && Array.isArray(publishJob.steps),
+    '.github/workflows/release.yml must define a publish job with steps',
+  )
+
+  const steps = publishJob.steps as WorkflowStep[]
+  const publishStep = steps.find((step) => step?.name === 'Publish GitHub Release')
+  assert.ok(
+    publishStep,
+    '.github/workflows/release.yml publish job must define a "Publish GitHub Release" step',
+  )
+
+  const env = publishStep.env
+  assert.ok(
+    env && typeof env === 'object',
+    '"Publish GitHub Release" step must bind required environment variables via env:',
+  )
+  for (const key of ['GH_TOKEN', 'GITHUB_REPOSITORY', 'RELEASE_TAG', 'IS_PRERELEASE'] as const) {
+    assert.ok(
+      typeof env[key] === 'string' && env[key].trim().length > 0,
+      `"Publish GitHub Release" step must define non-empty env.${key}`,
+    )
+  }
+
+  assert.ok(
+    typeof publishStep.run === 'string' && publishStep.run.trim().length > 0,
+    '"Publish GitHub Release" step must define a non-empty run script',
+  )
+  const runScript = publishStep.run
+
+  assert.ok(
+    !runScript.includes('${{'),
+    '"Publish GitHub Release" run script must not interpolate ${{ ... }} expressions directly; use env bindings instead',
+  )
+
+  const viewMatch = /\bgh\s+release\s+view\b/.exec(runScript)
+  assert.ok(
+    viewMatch,
+    '"Publish GitHub Release" step must check for an existing release via `gh release view` before creating one',
+  )
+
+  const createMatch = /\brelease\s+create\b/.exec(runScript)
+  assert.ok(
+    createMatch,
+    '"Publish GitHub Release" step must create a draft release via `gh release create` when missing',
+  )
+
+  const uploadMatch = /\bgh\s+release\s+upload\b/.exec(runScript)
+  assert.ok(uploadMatch, '"Publish GitHub Release" step must upload assets via `gh release upload`')
+
+  const editMatch = /\bgh\s+release\s+edit\b/.exec(runScript)
+  assert.ok(
+    editMatch,
+    '"Publish GitHub Release" step must publish the draft release via `gh release edit`',
+  )
+
+  assert.ok(
+    viewMatch.index < createMatch.index &&
+      createMatch.index < uploadMatch.index &&
+      uploadMatch.index < editMatch.index,
+    '"Publish GitHub Release" step must run `gh release view`, then draft `release create`, then `gh release upload`, then `gh release edit` in order',
+  )
+
+  const createSection = runScript.slice(createMatch.index, uploadMatch.index)
+  assert.ok(
+    /(?:^|\s)--draft(?:\s|$)/.test(createSection),
+    '"Publish GitHub Release" step must pass `--draft` to `gh release create`',
+  )
+  assert.ok(
+    /(?:^|\s)--verify-tag(?:\s|$)/.test(createSection) &&
+      /(?:^|\s)--generate-notes(?:\s|$)/.test(createSection) &&
+      /(?:^|[\s(])--prerelease(?:[\s)]|$)/.test(createSection),
+    '"Publish GitHub Release" step must preserve `--verify-tag`, `--generate-notes`, and conditional `--prerelease` on `gh release create`',
+  )
+
+  const uploadSection = runScript.slice(uploadMatch.index, editMatch.index)
+  assert.ok(
+    /(?:^|\s)--clobber(?:\s|$)/.test(uploadSection),
+    '"Publish GitHub Release" step must pass `--clobber` to `gh release upload` for idempotent retries',
+  )
+  for (const asset of [
+    'dist/superagent-macos-arm64-${RELEASE_TAG}.zip',
+    'dist/superagent-web-${RELEASE_TAG}.tar.gz',
+    'dist/SHA256SUMS.txt',
+  ]) {
+    assert.ok(
+      uploadSection.includes(asset),
+      `"Publish GitHub Release" step must upload "${asset}" via \`gh release upload\``,
+    )
+  }
+
+  const editSection = runScript.slice(editMatch.index)
+  assert.ok(
+    /(?:^|\s)--draft=false(?:\s|$)/.test(editSection),
+    '"Publish GitHub Release" step must publish the release via `gh release edit ... --draft=false` after uploads succeed',
+  )
+}
+
 function validateDependabotConfig(dependabotContent: string): void {
   const config = parseYaml(dependabotContent) as DependabotConfig | null
 
@@ -478,7 +587,27 @@ function validateDependabotConfig(dependabotContent: string): void {
   }
 }
 
-function validateFlutterLockfile(pubspecContent: string, lockfileContent: string): void {
+function readWorkspaceMemberNames(guiDir: string, pubspecContent: string): Set<string> {
+  const pubspec = parseYaml(pubspecContent) as Pubspec | null
+  const members = new Set<string>()
+  if (!Array.isArray(pubspec?.workspace)) return members
+  for (const relPath of pubspec.workspace) {
+    if (typeof relPath !== 'string' || !relPath.trim()) continue
+    const memberPubspecPath = resolve(guiDir, relPath, 'pubspec.yaml')
+    if (!existsSync(memberPubspecPath)) continue
+    const member = parseYaml(readFileSync(memberPubspecPath, 'utf8')) as Pubspec | null
+    if (typeof member?.name === 'string' && member.name.trim()) {
+      members.add(member.name.trim())
+    }
+  }
+  return members
+}
+
+function validateFlutterLockfile(
+  pubspecContent: string,
+  lockfileContent: string,
+  workspaceMembers: ReadonlySet<string> = new Set(),
+): void {
   const pubspec = parseYaml(pubspecContent) as Pubspec | null
   const lockfile = parseYaml(lockfileContent) as PubspecLock | null
 
@@ -495,7 +624,9 @@ function validateFlutterLockfile(pubspecContent: string, lockfileContent: string
   for (const section of PUBSPEC_DEPENDENCY_SECTIONS) {
     const declared = pubspec?.[section]
     if (!declared || typeof declared !== 'object') continue
-    const missing = Object.keys(declared).filter((name) => !Object.hasOwn(lockedPackages, name))
+    const missing = Object.keys(declared).filter(
+      (name) => !Object.hasOwn(lockedPackages, name) && !workspaceMembers.has(name),
+    )
     assert.deepEqual(
       missing,
       [],
@@ -539,10 +670,12 @@ test('package-lock.json root entry stays in sync with package.json', () => {
 })
 
 test('clients/gui/pubspec.lock covers pubspec.yaml dependencies and pins hosted packages to https://pub.dev', () => {
-  const pubspecContent = readFileSync(resolve(ROOT, 'clients/gui/pubspec.yaml'), 'utf8')
-  const lockfileContent = readFileSync(resolve(ROOT, 'clients/gui/pubspec.lock'), 'utf8')
+  const guiDir = resolve(ROOT, 'clients/gui')
+  const pubspecContent = readFileSync(resolve(guiDir, 'pubspec.yaml'), 'utf8')
+  const lockfileContent = readFileSync(resolve(guiDir, 'pubspec.lock'), 'utf8')
+  const workspaceMembers = readWorkspaceMemberNames(guiDir, pubspecContent)
 
-  validateFlutterLockfile(pubspecContent, lockfileContent)
+  validateFlutterLockfile(pubspecContent, lockfileContent, workspaceMembers)
 })
 
 test('validateFlutterLockfile fails with an actionable error when a hosted entry uses a non-pub.dev URL', () => {
@@ -828,4 +961,105 @@ runs:
       })),
     /\.github\/actions\/setup-flutter\/action\.yml.*hardcodes or uses an unsupported flutter-version value "3\.47\.9".*\.fvmrc/,
   )
+})
+
+test('.github/workflows/release.yml publishes GitHub Releases atomically via draft creation and --clobber uploads', () => {
+  const releaseWorkflowContent = readFileSync(
+    resolve(ROOT, '.github/workflows/release.yml'),
+    'utf8',
+  )
+  validateReleasePublishWorkflow(releaseWorkflowContent)
+})
+
+test('validateReleasePublishWorkflow rejects non-atomic or unsafe Publish GitHub Release steps', () => {
+  const directCreateWorkflow = `
+name: Release
+on: push
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          RELEASE_TAG: \${{ needs.verify.outputs.tag }}
+          IS_PRERELEASE: \${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" "dist/superagent-macos-arm64-\${RELEASE_TAG}.zip" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+`
+  assert.throws(() => validateReleasePublishWorkflow(directCreateWorkflow), /gh release view/)
+
+  const interpolatedRunWorkflow = `
+name: Release
+on: push
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          RELEASE_TAG: \${{ needs.verify.outputs.tag }}
+          IS_PRERELEASE: \${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "\${{ needs.verify.outputs.tag }}" --repo "$GITHUB_REPOSITORY"; then
+            gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes --prerelease
+          fi
+          gh release upload "$RELEASE_TAG" "dist/superagent-macos-arm64-\${RELEASE_TAG}.zip" "dist/superagent-web-\${RELEASE_TAG}.tar.gz" "dist/SHA256SUMS.txt" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+`
+  assert.throws(
+    () => validateReleasePublishWorkflow(interpolatedRunWorkflow),
+    /must not interpolate \$\{\{/,
+  )
+
+  const missingClobberWorkflow = `
+name: Release
+on: push
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          RELEASE_TAG: \${{ needs.verify.outputs.tag }}
+          IS_PRERELEASE: \${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --generate-notes --verify-tag --prerelease
+          fi
+          gh release upload "$RELEASE_TAG" "dist/superagent-macos-arm64-\${RELEASE_TAG}.zip" "dist/superagent-web-\${RELEASE_TAG}.tar.gz" "dist/SHA256SUMS.txt" --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+`
+  assert.throws(() => validateReleasePublishWorkflow(missingClobberWorkflow), /--clobber/)
+
+  const missingDraftFalseWorkflow = `
+name: Release
+on: push
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          RELEASE_TAG: \${{ needs.verify.outputs.tag }}
+          IS_PRERELEASE: \${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --generate-notes --verify-tag --prerelease
+          fi
+          gh release upload "$RELEASE_TAG" "dist/superagent-macos-arm64-\${RELEASE_TAG}.zip" "dist/superagent-web-\${RELEASE_TAG}.tar.gz" "dist/SHA256SUMS.txt" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+`
+  assert.throws(() => validateReleasePublishWorkflow(missingDraftFalseWorkflow), /--draft=false/)
 })

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:superagent_gui/core/theme/app_theme.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
@@ -18,7 +19,7 @@ void main() {
         brightness: dark ? Brightness.dark : Brightness.light,
         extensions: [tokens],
       ),
-      home: FTheme(
+      home: AppTheme(
         data: fTheme,
         child: Scaffold(body: Center(child: child)),
       ),
@@ -52,31 +53,28 @@ void main() {
     });
 
     test('maps every StatusTone to uniform circular Lucide glyphs', () {
-      expect(statusToneIcon(StatusTone.live), FLucideIcons.circleDot);
-      expect(statusToneIcon(StatusTone.attention), FLucideIcons.circleAlert);
-      expect(statusToneIcon(StatusTone.warning), FLucideIcons.clock);
-      expect(statusToneIcon(StatusTone.success), FLucideIcons.circleCheck);
-      expect(statusToneIcon(StatusTone.muted), FLucideIcons.circleDashed);
+      expect(statusToneIcon(StatusTone.live), LucideIcons.circleDot);
+      expect(statusToneIcon(StatusTone.attention), LucideIcons.circleAlert);
+      expect(statusToneIcon(StatusTone.warning), LucideIcons.clock);
+      expect(statusToneIcon(StatusTone.success), LucideIcons.circleCheck);
+      expect(statusToneIcon(StatusTone.muted), LucideIcons.circleDashed);
 
       expect(
         statusToneIcon(StatusTone.live, live: true),
-        FLucideIcons.circleDot,
+        LucideIcons.circleDot,
       );
       expect(
         statusToneIcon(StatusTone.attention, live: true),
-        FLucideIcons.circleAlert,
+        LucideIcons.circleAlert,
       );
-      expect(
-        statusToneIcon(StatusTone.warning, live: true),
-        FLucideIcons.clock,
-      );
+      expect(statusToneIcon(StatusTone.warning, live: true), LucideIcons.clock);
       expect(
         statusToneIcon(StatusTone.success, live: true),
-        FLucideIcons.circleCheck,
+        LucideIcons.circleCheck,
       );
       expect(
         statusToneIcon(StatusTone.muted, live: true),
-        FLucideIcons.circleDashed,
+        LucideIcons.circleDashed,
       );
     });
   });
@@ -87,7 +85,7 @@ void main() {
       () {
         expect(
           planStatusIcon(PlanStatus.pendingAcceptance),
-          FLucideIcons.circleDashedCheck,
+          LucideIcons.circleDashedCheck,
         );
         expect(planStatusIcon(PlanStatus.pendingReview), isNull);
         expect(
@@ -115,13 +113,13 @@ void main() {
         );
         expect(
           planSummaryStatusIcon(acceptPlan),
-          FLucideIcons.circleDashedCheck,
+          LucideIcons.circleDashedCheck,
         );
         expect(planSummaryStatusIcon(acceptPlan, muted: true), isNull);
 
         expect(
           ticketPhaseStatusIcon(TicketPhase.personReview),
-          FLucideIcons.circleDashedCheck,
+          LucideIcons.circleDashedCheck,
         );
         expect(ticketPhaseStatusIcon(TicketPhase.personAnswer), isNull);
         expect(ticketPhaseStatusIcon(TicketPhase.working), isNull);
@@ -132,7 +130,7 @@ void main() {
           title: 'Review Ticket',
           phase: TicketPhase.personReview,
         );
-        expect(ticketStatusIcon(reviewTicket), FLucideIcons.circleDashedCheck);
+        expect(ticketStatusIcon(reviewTicket), LucideIcons.circleDashedCheck);
       },
     );
   });
@@ -324,7 +322,7 @@ void main() {
                   tone: StatusTone.muted,
                   size: 12,
                   colorOverride: Colors.amber,
-                  iconOverride: FLucideIcons.archive,
+                  iconOverride: LucideIcons.archive,
                   iconKey: Key('icon.override'),
                 ),
               ],
@@ -339,7 +337,7 @@ void main() {
             matching: find.byType(Icon),
           ),
         );
-        expect(liveIcon.icon, FLucideIcons.circleDot);
+        expect(liveIcon.icon, LucideIcons.circleDot);
         expect(liveIcon.color, AppVisualTokens.light.statusLive);
         expect(liveIcon.size, 13.5);
         expect(
@@ -357,7 +355,7 @@ void main() {
             matching: find.byType(Icon),
           ),
         );
-        expect(attentionIcon.icon, FLucideIcons.circleAlert);
+        expect(attentionIcon.icon, LucideIcons.circleAlert);
         expect(attentionIcon.color, AppVisualTokens.light.statusAttention);
         expect(
           tester.getSize(find.byKey(const Key('icon.attention'))),
@@ -370,7 +368,7 @@ void main() {
             matching: find.byType(Icon),
           ),
         );
-        expect(overrideIcon.icon, FLucideIcons.archive);
+        expect(overrideIcon.icon, LucideIcons.archive);
         expect(overrideIcon.color, Colors.amber);
 
         expect(
@@ -528,8 +526,8 @@ void main() {
         expect(find.text('待重审'), findsOneWidget);
         expect(find.text('待介入'), findsOneWidget);
         expect(find.byType(StatusIcon), findsNWidgets(3));
-        expect(find.byIcon(FLucideIcons.circleDot), findsNWidgets(2));
-        expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
+        expect(find.byIcon(LucideIcons.circleDot), findsNWidgets(2));
+        expect(find.byIcon(LucideIcons.circleAlert), findsOneWidget);
         final attentionBadgeIcon = tester.widget<StatusIcon>(
           find.descendant(
             of: find.ancestor(
@@ -584,7 +582,7 @@ void main() {
             matching: find.byType(Icon),
           ),
         );
-        expect(icon.icon, FLucideIcons.circleDot);
+        expect(icon.icon, LucideIcons.circleDot);
         expect(icon.size, 13.5);
         expect(
           tester.getSize(find.byType(TicketStatusIcon).first),
@@ -597,7 +595,7 @@ void main() {
             matching: find.byType(Icon),
           ),
         );
-        expect(reviewIcon.icon, FLucideIcons.circleDashedCheck);
+        expect(reviewIcon.icon, LucideIcons.circleDashedCheck);
       },
     );
 
@@ -635,7 +633,7 @@ void main() {
                   size: 13.5,
                   slotSize: 16,
                   iconKey: Key('align.icon'),
-                  iconOverride: FLucideIcons.circleDashedCheck,
+                  iconOverride: LucideIcons.circleDashedCheck,
                 ),
                 SizedBox(width: 6),
                 Text(

@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -15,6 +17,10 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/system_fonts.dart';
 
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../../core/widgets/app_dialog.dart';
+
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
   String? path,
   bool showHidden,
@@ -26,24 +32,23 @@ Future<String?> showDirectoryPickerDialog({
   required DirectoryListLoader listDirectories,
   String? initialPath,
 }) {
-  return showFDialog<String>(
+  return showAppDialog<String>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) => Semantics(
+    builder: (dialogContext) => Semantics(
       role: SemanticsRole.dialog,
       container: true,
       explicitChildNodes: true,
       scopesRoute: true,
       namesRoute: true,
       label: '选择项目目录',
-      child: FDialog(
-        animation: animation,
+      child: SaDialog.custom(
         constraints: responsiveDialogConstraints(
           dialogContext,
           minWidth: 340,
           maxWidth: 620,
         ),
-        builder: (_, _) => _FsPickerDialogBody(
+        child: _FsPickerDialogBody(
           listDirectories: listDirectories,
           initialPath: initialPath,
         ),
@@ -237,7 +242,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               Row(
                 children: [
                   Icon(
-                    FLucideIcons.folderOpen,
+                    LucideIcons.folderOpen,
                     size: 16,
                     color: theme.colors.primary,
                   ),
@@ -267,10 +272,10 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.close'),
                     semanticLabel: '关闭弹窗',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.ghost,
+                    size: SaButtonSize.xs,
                     onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(FLucideIcons.x, size: 15),
+                    child: const Icon(LucideIcons.x, size: 15),
                   ),
                 ],
               ),
@@ -280,23 +285,21 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   Expanded(
                     child: Semantics(
                       label: '目录路径',
-                      child: FTextField(
+                      child: SaTextField(
                         key: Key('shell.$_keyPrefix.pathInput'),
-                        control: FTextFieldControl.managed(
-                          controller: _pathInputController,
-                        ),
+                        controller: _pathInputController,
                         hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
-                        onSubmit: (_) => _load(_pathInputController.text),
+                        onSubmitted: (_) => _load(_pathInputController.text),
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.$_keyPrefix.goButton'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.sm,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _loading
+                    onPressed: _loading
                         ? null
                         : () => _load(_pathInputController.text),
                     child: const Text('前往'),
@@ -309,21 +312,21 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.upButton'),
                     semanticLabel: '上一级',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: (_loading || listing?.parent == null)
                         ? null
                         : () => _load(listing!.parent),
-                    child: const Icon(FLucideIcons.arrowUp, size: 14),
+                    child: const Icon(LucideIcons.arrowUp, size: 14),
                   ),
                   const SizedBox(width: 4),
                   AppIconButton(
                     key: Key('shell.$_keyPrefix.homeButton'),
                     semanticLabel: '主目录 (~)',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                    variant: SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     onPress: _loading ? null : () => _load(listing?.home),
-                    child: const Icon(FLucideIcons.house, size: 14),
+                    child: const Icon(LucideIcons.house, size: 14),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -353,7 +356,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                                     horizontal: 2,
                                   ),
                                   child: Icon(
-                                    FLucideIcons.chevronRight,
+                                    LucideIcons.chevronRight,
                                     size: 12,
                                     color: theme.colors.mutedForeground,
                                   ),
@@ -401,18 +404,18 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  FButton(
+                  SaButton.custom(
                     key: Key('shell.$_keyPrefix.toggleHidden'),
                     variant: _showHidden
-                        ? FButtonVariant.secondary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
+                        ? SaButtonVariant.secondary
+                        : SaButtonVariant.outline,
+                    size: SaButtonSize.xs,
                     mainAxisSize: MainAxisSize.min,
-                    prefix: Icon(
-                      _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                    leading: Icon(
+                      _showHidden ? LucideIcons.eye : LucideIcons.eyeOff,
                       size: 13,
                     ),
-                    onPress: _loading
+                    onPressed: _loading
                         ? null
                         : () {
                             _showHidden = !_showHidden;
@@ -425,13 +428,11 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               const SizedBox(height: 8),
               Semantics(
                 label: '筛选子文件夹',
-                child: FTextField(
+                child: SaTextField(
                   key: Key('shell.$_keyPrefix.filterField'),
-                  control: FTextFieldControl.managed(
-                    controller: _filterController,
-                    onChange: (_) => setState(() {}),
-                  ),
-                  clearable: (v) => v.text.isNotEmpty,
+                  controller: _filterController,
+                  onChanged: (_) => setState(() {}),
+                  clearable: true,
                   hint: '筛选当前目录下的子文件夹…',
                 ),
               ),
@@ -464,8 +465,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (listing?.isGit == true) ...[
-                        FBadge(
-                          variant: FBadgeVariant.secondary,
+                        SaBadge.custom(
+                          variant: SaBadgeVariant.neutral,
                           child: const Text('Git 仓库'),
                         ),
                         const SizedBox(width: 6),
@@ -488,19 +489,19 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.$_keyPrefix.cancelButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.sm,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(context).pop(),
+                        onPressed: () => Navigator.of(context).pop(),
                         child: const Text('取消'),
                       ),
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.$_keyPrefix.confirmButton'),
-                        size: FButtonSizeVariant.sm,
+                        size: SaButtonSize.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: (!_loading && listing != null)
+                        onPressed: (!_loading && listing != null)
                             ? () => Navigator.of(context).pop(listing.path)
                             : null,
                         child: const Text('选择当前目录'),
@@ -522,7 +523,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
       return const Center(
         child: AsyncLoadingIndicator(
           label: '正在加载目录…',
-          size: FCircularProgressSizeVariant.xs,
+          size: SaSpinnerSize.sm,
           dimension: 22,
         ),
       );
@@ -543,11 +544,11 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 10),
-              FButton(
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
+              SaButton.custom(
+                variant: SaButtonVariant.outline,
+                size: SaButtonSize.xs,
                 mainAxisSize: MainAxisSize.min,
-                onPress: () => _load(null),
+                onPressed: () => _load(null),
                 child: const Text('返回主目录'),
               ),
             ],
@@ -586,7 +587,7 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
             child: Row(
               children: [
                 Icon(
-                  entry.isGit ? FLucideIcons.folderGit2 : FLucideIcons.folder,
+                  entry.isGit ? LucideIcons.folderGit2 : LucideIcons.folder,
                   size: 16,
                   color: entry.isGit
                       ? theme.colors.primary
@@ -603,18 +604,18 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                 ),
                 if (entry.isGit) ...[
                   const SizedBox(width: 6),
-                  FBadge(
-                    variant: FBadgeVariant.secondary,
+                  SaBadge.custom(
+                    variant: SaBadgeVariant.neutral,
                     child: const Text('Git'),
                   ),
                 ],
                 const SizedBox(width: 8),
-                FButton(
+                SaButton.custom(
                   key: Key('shell.$_keyPrefix.select.${entry.name}'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
+                  variant: SaButtonVariant.outline,
+                  size: SaButtonSize.xs,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(entry.path),
+                  onPressed: () => Navigator.of(context).pop(entry.path),
                   child: const Text('选择'),
                 ),
               ],

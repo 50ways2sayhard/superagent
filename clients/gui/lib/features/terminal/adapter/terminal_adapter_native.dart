@@ -2,7 +2,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:ghostty_dart_flutter/ghostty_dart_flutter.dart';
 
 import '../../../core/platform/system_fonts.dart';
@@ -10,6 +12,10 @@ import '../../../core/platform/text_selection_colors.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/semantic_heading.dart';
 import 'terminal_adapter.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
+
+import '../../../core/widgets/app_dialog.dart';
 
 const bool kTerminalNativeSupported = true;
 
@@ -132,7 +138,7 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
 
   @override
   void applyStyle({
-    required FThemeData theme,
+    required AppThemeData theme,
     String? monoFontFamily,
     required double monoFontSize,
   }) {
@@ -196,19 +202,17 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
             : Brightness.light,
         onUnsafePaste: (text) async {
           final lines = text.split('\n').length;
-          final confirmed = await showFDialog<bool>(
+          final confirmed = await showAppDialog<bool>(
             context: context,
-            builder: (dialogContext, style, animation) => Semantics(
+            builder: (dialogContext) => Semantics(
               role: SemanticsRole.dialog,
               container: true,
               explicitChildNodes: true,
               scopesRoute: true,
               namesRoute: true,
               label: '粘贴多行内容？',
-              child: FDialog(
-                style: style,
-                animation: animation,
-                builder: (_, _) => Padding(
+              child: SaDialog.custom(
+                child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -228,17 +232,17 @@ class GhosttyTerminalEmulatorAdapter implements TerminalEmulatorAdapter {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          FButton(
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            onPress: () =>
+                          SaButton.custom(
+                            variant: SaButtonVariant.outline,
+                            size: SaButtonSize.xs,
+                            onPressed: () =>
                                 Navigator.of(dialogContext).pop(false),
                             child: const Text('取消'),
                           ),
                           const SizedBox(width: 8),
-                          FButton(
-                            size: FButtonSizeVariant.xs,
-                            onPress: () =>
+                          SaButton.custom(
+                            size: SaButtonSize.xs,
+                            onPressed: () =>
                                 Navigator.of(dialogContext).pop(true),
                             child: const Text('粘贴'),
                           ),

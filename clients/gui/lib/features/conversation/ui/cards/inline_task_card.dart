@@ -1,11 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../../../core/theme/app_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -18,6 +22,8 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/card_summary_formatter.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Compact live-hydrated task entry & summary card rendered in the main
 /// session inbox via [ConversationBubble].
@@ -69,8 +75,8 @@ class InlineTaskCard extends StatelessWidget {
       final resolvedId = targetId;
       return () => _openPlan(context, resolvedId);
     }
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final uri = parseAllowedExternalUri(trimmed);
+    if (uri != null) {
       return () => launchUrl(uri, mode: LaunchMode.externalApplication);
     }
     return null;
@@ -78,12 +84,11 @@ class InlineTaskCard extends StatelessWidget {
 
   IconData _linkIconFor(String link) {
     final trimmed = link.trim();
-    if (trimmed.startsWith('@plan:')) return FLucideIcons.listChecks;
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      return FLucideIcons.externalLink;
+    if (trimmed.startsWith('@plan:')) return LucideIcons.listChecks;
+    if (parseAllowedExternalUri(trimmed) != null) {
+      return LucideIcons.externalLink;
     }
-    return FLucideIcons.link;
+    return LucideIcons.link;
   }
 
   Widget _buildCard(BuildContext context, TicketSummary? live) {
@@ -154,8 +159,8 @@ class InlineTaskCard extends StatelessWidget {
       variant: effectiveNeedsPerson
           ? EditorialCardVariant.elevated
           : EditorialCardVariant.soft,
-      radius: 16.0,
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+      radius: SaTokens.radiusDefault,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -264,7 +269,7 @@ class InlineTaskCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  FLucideIcons.squareTerminal,
+                  LucideIcons.squareTerminal,
                   size: 12.5,
                   color: tokens.textTertiary,
                 ),
@@ -284,22 +289,22 @@ class InlineTaskCard extends StatelessWidget {
                     if (card.planId != null &&
                         context.read<PlansBloc?>() != null &&
                         context.read<ShellLayoutCubit?>() != null)
-                      FButton(
+                      SaButton.custom(
                         key: Key('shell.taskCard.openPlan.${card.planId}'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => _openPlan(context),
+                        onPressed: () => _openPlan(context),
                         child: const Text('查看计划'),
                       ),
-                    FButton(
+                    SaButton.custom(
                       key: Key('shell.taskCard.open.${card.ticketId}'),
                       variant: effectiveNeedsPerson
-                          ? FButtonVariant.primary
-                          : FButtonVariant.secondary,
-                      size: FButtonSizeVariant.xs,
+                          ? SaButtonVariant.primary
+                          : SaButtonVariant.secondary,
+                      size: SaButtonSize.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: () => _openTicket(context),
+                      onPressed: () => _openTicket(context),
                       child: Text(openLabel),
                     ),
                   ]

@@ -1,14 +1,18 @@
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/system_fonts.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/copy_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/uniform_selection_area.dart';
 import '../state/preview_cubit.dart';
 
 /// Drag-resizable Server Logs split pane anchored to the bottom of the Preview
@@ -34,6 +38,8 @@ class ServerLogsDrawer extends StatefulWidget {
   final VoidCallback onClear;
   final ValueChanged<String?> onServerFilterChanged;
   final ValueChanged<String> onToggleStreamFilter;
+  @visibleForTesting
+  final VoidCallback? debugOnBuild;
 
   const ServerLogsDrawer({
     super.key,
@@ -52,6 +58,7 @@ class ServerLogsDrawer extends StatefulWidget {
     required this.onClear,
     required this.onServerFilterChanged,
     required this.onToggleStreamFilter,
+    this.debugOnBuild,
   });
 
   @override
@@ -60,8 +67,15 @@ class ServerLogsDrawer extends StatefulWidget {
 
 class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
   final ScrollController _scrollController = ScrollController();
-  double _paneHeight = ServerLogsDrawer.defaultPaneHeight;
+  final ValueNotifier<double> _paneHeight = ValueNotifier<double>(
+    ServerLogsDrawer.defaultPaneHeight,
+  );
   bool _autoScroll = true;
+  bool _isProgrammaticScroll = false;
+  int _autoScrollGeneration = 0;
+  List<PreviewLogEntryView>? _cachedServerScanLogs;
+  List<String>? _cachedServerScanInputNames;
+  List<String> _cachedAvailableServers = const [];
 
   @override
   void initState() {
@@ -87,12 +101,17 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
   void dispose() {
     _scrollController.removeListener(_handleScroll);
     _scrollController.dispose();
+    _paneHeight.dispose();
     super.dispose();
   }
 
   void _handleScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
+    if (_isProgrammaticScroll &&
+        pos.userScrollDirection == ScrollDirection.idle) {
+      return;
+    }
     final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
     if (distanceFromBottom > 24 && _autoScroll) {
       setState(() => _autoScroll = false);
@@ -101,15 +120,37 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     }
   }
 
-  void _scrollToBottomDeferred() {
+  void _scrollToBottomDeferred({int remainingPasses = 2, int? generation}) {
+    final activeGeneration = generation ?? ++_autoScrollGeneration;
+    _isProgrammaticScroll = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      if (!mounted || activeGeneration != _autoScrollGeneration) return;
+      if (!_scrollController.hasClients || !_autoScroll) {
+        _isProgrammaticScroll = false;
+        return;
+      }
+      final pos = _scrollController.position;
+      final target = pos.maxScrollExtent;
+      if ((target - pos.pixels).abs() > 0.5) {
+        _scrollController.jumpTo(target);
+        if (remainingPasses > 1) {
+          _scrollToBottomDeferred(
+            remainingPasses: remainingPasses - 1,
+            generation: activeGeneration,
+          );
+          return;
+        }
+      }
+      _isProgrammaticScroll = false;
     });
   }
 
   void _toggleAutoScroll() {
     final next = !_autoScroll;
+    if (!next) {
+      _autoScrollGeneration += 1;
+      _isProgrammaticScroll = false;
+    }
     setState(() => _autoScroll = next);
     if (next) {
       _scrollToBottomDeferred();
@@ -143,9 +184,9 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     return (minHeight: minAllowed, maxHeight: maxAllowed);
   }
 
-  double _clampedHeight({required bool showStackedFilters}) {
+  double _clampedHeight(double rawHeight, {required bool showStackedFilters}) {
     final bounds = _heightBounds(showStackedFilters: showStackedFilters);
-    return _paneHeight.clamp(bounds.minHeight, bounds.maxHeight);
+    return rawHeight.clamp(bounds.minHeight, bounds.maxHeight);
   }
 
   void _adjustPaneHeight(
@@ -153,12 +194,10 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     required bool showStackedFilters,
   }) {
     final bounds = _heightBounds(showStackedFilters: showStackedFilters);
-    setState(() {
-      _paneHeight = (_paneHeight + deltaHeight).clamp(
-        bounds.minHeight,
-        bounds.maxHeight,
-      );
-    });
+    _paneHeight.value = (_paneHeight.value + deltaHeight).clamp(
+      bounds.minHeight,
+      bounds.maxHeight,
+    );
   }
 
   void _handleDragUpdate(
@@ -169,6 +208,18 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
       -details.delta.dy,
       showStackedFilters: showStackedFilters,
     );
+  }
+
+  List<String> _getAvailableServerNames() {
+    if (identical(widget.logs, _cachedServerScanLogs) &&
+        listEquals(widget.serverNames, _cachedServerScanInputNames)) {
+      return _cachedAvailableServers;
+    }
+    final computed = _availableServerNames();
+    _cachedServerScanLogs = widget.logs;
+    _cachedServerScanInputNames = List<String>.of(widget.serverNames);
+    _cachedAvailableServers = computed;
+    return computed;
   }
 
   List<String> _availableServerNames() {
@@ -203,7 +254,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     return buf.toString();
   }
 
-  Widget _buildLiveBadge(AppVisualTokens tokens, FThemeData theme) {
+  Widget _buildLiveBadge(AppVisualTokens tokens, AppThemeData theme) {
     final isStreaming =
         widget.transportMode == PreviewLogTransportMode.streaming;
     final isPolling = widget.transportMode == PreviewLogTransportMode.polling;
@@ -250,7 +301,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
 
   Widget _buildFilterChips({
     required AppVisualTokens tokens,
-    required FThemeData theme,
+    required AppThemeData theme,
     required List<String> servers,
   }) {
     final stdoutActive = widget.streamFilters.contains('stdout');
@@ -353,33 +404,25 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     );
   }
 
-  TextSpan _buildRichLogsSpan(AppVisualTokens tokens) {
-    final fontSize = widget.monoFontSize.clamp(10.0, 13.0);
-    final baseStyle = buildMonoTextStyle(
-      fontFamilyOverride: widget.monoFontFamily,
-      fontSize: fontSize,
-      height: 1.5,
-      color: tokens.textPrimary,
-    );
+  TextSpan _buildLogLineSpan(
+    PreviewLogEntryView entry,
+    AppVisualTokens tokens,
+    TextStyle baseStyle,
+  ) {
+    final isErr = entry.stream == 'stderr';
+    final isSys = entry.stream == 'system' || entry.stream == 'verify';
+    final ts = _formatTimestamp(entry.at);
+    final lineColor = isErr
+        ? tokens.dangerText
+        : isSys
+        ? tokens.statusInfo
+        : tokens.textPrimary;
+    final lineBg = isErr ? tokens.dangerSurface : null;
 
-    final spans = <InlineSpan>[];
-    for (var i = 0; i < widget.filteredLogs.length; i++) {
-      final entry = widget.filteredLogs[i];
-      final isErr = entry.stream == 'stderr';
-      final isSys = entry.stream == 'system' || entry.stream == 'verify';
-      final ts = _formatTimestamp(entry.at);
-      final lineColor = isErr
-          ? tokens.dangerText
-          : isSys
-          ? tokens.statusInfo
-          : tokens.textPrimary;
-      final lineBg = isErr ? tokens.dangerSurface : null;
-
-      if (i > 0) {
-        spans.add(const TextSpan(text: '\n'));
-      }
-      if (ts.isNotEmpty) {
-        spans.add(
+    return TextSpan(
+      style: baseStyle,
+      children: [
+        if (ts.isNotEmpty)
           TextSpan(
             text: '$ts  ',
             style: TextStyle(
@@ -387,9 +430,6 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
               backgroundColor: lineBg,
             ),
           ),
-        );
-      }
-      spans.add(
         TextSpan(
           text: '[${entry.server}]  ',
           style: TextStyle(
@@ -398,8 +438,6 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
             backgroundColor: lineBg,
           ),
         ),
-      );
-      spans.add(
         TextSpan(
           text: entry.line,
           style: TextStyle(
@@ -408,19 +446,57 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
             backgroundColor: lineBg,
           ),
         ),
-      );
-    }
+      ],
+    );
+  }
 
-    return TextSpan(style: baseStyle, children: spans);
+  Widget _buildVirtualizedLogsList(
+    AppVisualTokens tokens,
+    List<PreviewLogEntryView> filtered,
+  ) {
+    final fontSize = widget.monoFontSize.clamp(10.0, 13.0);
+    final baseStyle = buildMonoTextStyle(
+      fontFamilyOverride: widget.monoFontFamily,
+      fontSize: fontSize,
+      height: 1.5,
+      color: tokens.textPrimary,
+    );
+
+    // Every row re-injects the UniformSelectionArea's own registrar below the
+    // ListView so each log entry stays an individual selectable leaf and
+    // cross-line drag selections preserve newline separation.
+    return UniformSelectionArea(
+      key: const Key('preview.logs.selectableText'),
+      child: Builder(
+        builder: (context) {
+          final registrar = SelectionContainer.maybeOf(context);
+          return ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              final entry = filtered[index];
+              final row = Text.rich(
+                _buildLogLineSpan(entry, tokens, baseStyle),
+                key: ValueKey<String>('preview.logs.row.${entry.seq}.$index'),
+              );
+              return registrar == null
+                  ? row
+                  : SelectionRegistrarScope(registrar: registrar, child: row);
+            },
+          );
+        },
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    widget.debugOnBuild?.call();
     final tokens = context.visualTokens;
     final theme = context.theme;
     final filtered = widget.filteredLogs;
-    final servers = _availableServerNames();
-    final copyPayload = filtered.isEmpty ? '' : _formatCopyText(filtered);
+    final servers = widget.open ? _getAvailableServerNames() : const <String>[];
 
     return Container(
       key: const Key('preview.logs.drawer'),
@@ -433,9 +509,6 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
           final inlineFilters = widget.open && constraints.maxWidth >= 640;
           final showStackedFilters =
               widget.open && !inlineFilters && widget.maxViewportHeight >= 110;
-          final contentHeight = _clampedHeight(
-            showStackedFilters: showStackedFilters,
-          );
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -516,7 +589,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              FLucideIcons.terminal,
+                              LucideIcons.terminal,
                               size: 13,
                               color: tokens.textSecondary,
                             ),
@@ -561,8 +634,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             const SizedBox(width: 6),
                             Icon(
                               widget.open
-                                  ? FLucideIcons.chevronDown
-                                  : FLucideIcons.chevronUp,
+                                  ? LucideIcons.chevronDown
+                                  : LucideIcons.chevronUp,
                               size: 13,
                               color: tokens.textSecondary,
                             ),
@@ -621,7 +694,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                FLucideIcons.pin,
+                                LucideIcons.pin,
                                 size: 12,
                                 color: _autoScroll
                                     ? tokens.textPrimary
@@ -645,7 +718,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                       if (filtered.isNotEmpty)
                         CopyButton(
                           key: const Key('preview.logs.copy'),
-                          text: copyPayload,
+                          textBuilder: () =>
+                              _formatCopyText(widget.filteredLogs),
                         ),
                       if (filtered.isNotEmpty)
                         Padding(
@@ -656,7 +730,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             tooltip: '清空日志',
                             onPress: widget.onClear,
                             child: Icon(
-                              FLucideIcons.trash2,
+                              LucideIcons.trash2,
                               size: 12,
                               color: tokens.textSecondary,
                             ),
@@ -684,13 +758,23 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                   ),
                 ),
               if (widget.open)
-                Container(
-                  key: const Key('preview.logs.content'),
-                  height: contentHeight,
-                  decoration: BoxDecoration(
-                    color: tokens.codeBg,
-                    border: Border(top: BorderSide(color: tokens.hairline)),
-                  ),
+                ValueListenableBuilder<double>(
+                  valueListenable: _paneHeight,
+                  builder: (context, rawHeight, child) {
+                    final contentHeight = _clampedHeight(
+                      rawHeight,
+                      showStackedFilters: showStackedFilters,
+                    );
+                    return Container(
+                      key: const Key('preview.logs.content'),
+                      height: contentHeight,
+                      decoration: BoxDecoration(
+                        color: tokens.codeBg,
+                        border: Border(top: BorderSide(color: tokens.hairline)),
+                      ),
+                      child: child,
+                    );
+                  },
                   child: filtered.isEmpty
                       ? Center(
                           child: Text(
@@ -700,20 +784,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                             ),
                           ),
                         )
-                      : SingleChildScrollView(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          child: Align(
-                            alignment: Alignment.topLeft,
-                            child: SelectableText.rich(
-                              _buildRichLogsSpan(tokens),
-                              key: const Key('preview.logs.selectableText'),
-                            ),
-                          ),
-                        ),
+                      : _buildVirtualizedLogsList(tokens, filtered),
                 ),
             ],
           );

@@ -1,12 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../state/review_comment.dart';
+
+import 'package:superagent_ui/superagent_ui.dart';
 
 /// Embedded inline review comment card rendered directly beneath a diff line,
 /// matching the approved Stitch design (`SA` avatar, reviewer label, line info,
@@ -240,17 +244,15 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                       children: [
                         Semantics(
                           label: '编辑行内评审意见',
-                          child: FTextField(
+                          child: SaTextField(
                             key: Key(
                               'shell.gitDiff.commentEditField.${widget.draft.id}',
                             ),
-                            control: FTextFieldControl.managed(
-                              controller: _controller,
-                              onChange: (value) {
-                                widget.onDraftChanged?.call(value.text);
-                                setState(() {});
-                              },
-                            ),
+                            controller: _controller,
+                            onChanged: (value) {
+                              widget.onDraftChanged?.call(value);
+                              setState(() {});
+                            },
                             autofocus: true,
                             maxLines: 3,
                             minLines: 2,
@@ -260,21 +262,21 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            FButton(
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
+                            SaButton.custom(
+                              variant: SaButtonVariant.outline,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: _cancelEdit,
+                              onPressed: _cancelEdit,
                               child: const Text('取消'),
                             ),
                             const SizedBox(width: 6),
-                            FButton(
+                            SaButton.custom(
                               key: Key(
                                 'shell.gitDiff.commentSaveEdit.${widget.draft.id}',
                               ),
-                              size: FButtonSizeVariant.xs,
+                              size: SaButtonSize.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: _controller.text.trim().isNotEmpty
+                              onPressed: _controller.text.trim().isNotEmpty
                                   ? _commitEdit
                                   : null,
                               child: const Text('保存'),
@@ -406,15 +408,13 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                   const SizedBox(height: 6),
                   Semantics(
                     label: '添加行内评审意见',
-                    child: FTextField(
+                    child: SaTextField(
                       key: const Key('shell.gitDiff.commentEditorField'),
-                      control: FTextFieldControl.managed(
-                        controller: _controller,
-                        onChange: (value) {
-                          widget.onTextChanged?.call(value.text);
-                          setState(() {});
-                        },
-                      ),
+                      controller: _controller,
+                      onChanged: (value) {
+                        widget.onTextChanged?.call(value);
+                        setState(() {});
+                      },
                       autofocus: true,
                       maxLines: 3,
                       minLines: 2,
@@ -425,20 +425,20 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.gitDiff.commentCancelButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
+                        variant: SaButtonVariant.outline,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: widget.onCancel,
+                        onPressed: widget.onCancel,
                         child: const Text('取消'),
                       ),
                       const SizedBox(width: 6),
-                      FButton(
+                      SaButton.custom(
                         key: const Key('shell.gitDiff.commentAddButton'),
-                        size: FButtonSizeVariant.xs,
+                        size: SaButtonSize.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: _controller.text.trim().isNotEmpty
+                        onPressed: _controller.text.trim().isNotEmpty
                             ? _submit
                             : null,
                         child: const Text('添加批注'),

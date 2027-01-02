@@ -16,6 +16,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  ci-lint:
+    name: ci-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint GitHub Actions workflows
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          pyflakes: false
+          shellcheck: true
+          fail-on-error: true
+
+      - name: Lint pre-commit hook
+        run: |
+          set -euo pipefail
+          sh -n .githooks/pre-commit
+          shellcheck .githooks/pre-commit
+
   backend-verify:
     name: backend-verify
     runs-on: ubuntu-latest
@@ -65,7 +88,7 @@ jobs:
         uses: ./.github/actions/setup-flutter
 
       - name: Format Flutter GUI
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test tool
 
       - name: Analyze Flutter GUI
         run: flutter analyze --no-pub

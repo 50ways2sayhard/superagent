@@ -11,10 +11,9 @@ import 'package:flutter/painting.dart'
         TextDecoration,
         TextLeadingDistribution,
         TextStyle;
-import 'package:forui/forui.dart';
 
+import '../theme/app_theme.dart';
 import '../theme/app_visual_tokens.dart';
-import 'text_selection_colors.dart';
 
 /// Preferred Simplified-Chinese system font on Apple platforms.
 ///
@@ -31,109 +30,30 @@ const systemCjkFontFamilyFallback = [
   'WenQuanYi Micro Hei',
 ];
 
-FTypeface _withEvenLeading(FTypeface typeface) {
-  TextStyle even(TextStyle s) =>
-      s.copyWith(leadingDistribution: TextLeadingDistribution.even);
-  return typeface.copyWith(
-    xs3: even(typeface.xs3),
-    xs2: even(typeface.xs2),
-    xs: even(typeface.xs),
-    sm: even(typeface.sm),
-    md: even(typeface.md),
-    lg: even(typeface.lg),
-    xl: even(typeface.xl),
-    xl2: even(typeface.xl2),
-    xl3: even(typeface.xl3),
-    xl4: even(typeface.xl4),
-    xl5: even(typeface.xl5),
-    xl6: even(typeface.xl6),
-    xl7: even(typeface.xl7),
-    xl8: even(typeface.xl8),
-  );
-}
-
-/// Builds the neutral Forui theme with a CJK-first system font stack.
-///
-/// `FTypeface.copyWith` intentionally cannot replace the family, so the
-/// typeface has to be constructed through `FTypeface.inherit` before the
-/// widget styles derive from it.
-FThemeData buildSystemCjkTheme({required bool dark, bool touch = false}) {
-  final base = dark ? FColors.neutralDark : FColors.neutralLight;
+/// Builds the neutral [AppThemeData] with a CJK-first system font stack derived
+/// directly from [AppVisualTokens].
+AppThemeData buildSystemCjkTheme({required bool dark, bool touch = false}) {
   final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
-  // Derive the Forui palette directly from AppVisualTokens so `FColors` and
-  // `AppVisualTokens` never disagree on the same surface.
-  final colors = base.copyWith(
-    background: tokens.canvas,
-    foreground: tokens.textPrimary,
-    secondary: tokens.userBubble,
-    mutedForeground: tokens.textSecondary,
-    border: tokens.borderSubtle,
-    card: tokens.card,
-    primary: tokens.actionBg,
-    primaryForeground: tokens.actionFg,
-  );
-  final typeface = _withEvenLeading(
-    FTypeface.inherit(
-      colors: colors,
-      touch: touch,
-      fontFamily: systemCjkFontFamily,
-      fontFamilyFallback: systemCjkFontFamilyFallback,
-    ),
-  );
-  final typography = FTypography(display: typeface, body: typeface);
-  final selectionAccent = textSelectionAccent(colors.brightness);
-  final style = FStyle.inherit(
-    colors: colors,
-    typography: typography,
+  final colors = AppColors.fromTokens(tokens, dark: dark);
+  final body = AppBodyTypography.build(
+    foreground: colors.foreground,
+    fontFamily: systemCjkFontFamily,
+    fontFamilyFallback: systemCjkFontFamilyFallback,
     touch: touch,
   );
-  final inheritedTextFieldStyles = FTextFieldSizeStyles.inherit(
-    colors: colors,
-    typography: typography,
-    style: style,
-    touch: touch,
-  );
-  FTextFieldStyle withSystemSelection(FTextFieldStyle fieldStyle) =>
-      fieldStyle.copyWith(cursorColor: selectionAccent);
-  final textFieldStyles = FTextFieldSizeStyles(
-    FVariants.raw(withSystemSelection(inheritedTextFieldStyles.base), {
-      for (final entry in inheritedTextFieldStyles.variants.entries)
-        entry.key: withSystemSelection(entry.value),
-    }),
-  );
-  // Explicit switch track/thumb contrast: default neutralDark maps unchecked
-  // track to colors.secondary (#2F2F2F == AppVisualTokens.dark.elevated) and
-  // checked track/thumb to white on near-white.
-  final offTrack = tokens.borderFocus;
-  final offTrackDisabled = tokens.actionDisabledBg;
-  final onTrack = tokens.statusSuccess;
-  final onTrackDisabled = AppVisualTokens.disabledOf(onTrack);
-  final thumbColor = tokens.actionFg;
-  final switchStyle = FSwitchStyle.inherit(colors: colors, style: style)
-      .copyWith(
-        trackColor: FVariants(
-          offTrack,
-          variants: {
-            [.disabled]: offTrackDisabled,
-            [.selected]: onTrack,
-            [.selected.and(.disabled)]: onTrackDisabled,
-          },
-        ),
-        thumbColor: FVariants.all(thumbColor),
-      );
+  final typography = AppTypography(display: body, body: body);
   final platform = touch ? 'Touch' : 'Desktop';
-  return FThemeData(
+  return AppThemeData(
     touch: touch,
     debugLabel: 'Neutral ${dark ? 'Dark' : 'Light'} $platform (System CJK)',
     colors: colors,
     typography: typography,
-    textFieldStyles: textFieldStyles,
-    switchStyle: switchStyle,
+    switchColors: AppSwitchColors.fromTokens(tokens),
   );
 }
 
-/// Shared desktop themes, reused instead of rebuilding the full Forui style
-/// tree on every shell rebuild.
+/// Shared desktop themes, reused instead of rebuilding the theme tree on every
+/// shell rebuild.
 final systemCjkLightDesktopTheme = buildSystemCjkTheme(dark: false);
 final systemCjkDarkDesktopTheme = buildSystemCjkTheme(dark: true);
 
