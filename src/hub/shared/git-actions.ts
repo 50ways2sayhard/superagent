@@ -1186,6 +1186,7 @@ const PR_THREAD_OWNERSHIP_CACHE_MAX_ENTRIES = 2_000
 
 interface PrThreadOwnershipCacheEntry {
   repoRoot: string
+  hostname: string
   ownerRepo: string
   prNumber: number
   threadId: string
@@ -1194,20 +1195,27 @@ interface PrThreadOwnershipCacheEntry {
 
 const prThreadOwnershipCache = new Map<string, PrThreadOwnershipCacheEntry>()
 
-function makePrThreadOwnershipCacheKey(repoRoot: string, threadId: string): string {
-  return `${repoRoot}\0${threadId}`
+function makePrThreadOwnershipCacheKey(
+  repoRoot: string,
+  hostname: string,
+  threadId: string,
+): string {
+  return `${repoRoot}\0${hostname}\0${threadId}`
 }
 
 function recordPrThreadOwnership(entry: {
   repoRoot: string
+  hostname: string
   ownerRepo: string
   prNumber: number
   threadId: string
 }): void {
+  const hostname = normalizeRemoteHostname(entry.hostname)
   const ownerRepo = entry.ownerRepo.trim().toLowerCase()
   const threadId = entry.threadId.trim()
   if (
     !entry.repoRoot ||
+    !hostname ||
     !ownerRepo ||
     !threadId ||
     !Number.isInteger(entry.prNumber) ||
@@ -1216,10 +1224,11 @@ function recordPrThreadOwnership(entry: {
     return
   }
   const now = Date.now()
-  const key = makePrThreadOwnershipCacheKey(entry.repoRoot, threadId)
+  const key = makePrThreadOwnershipCacheKey(entry.repoRoot, hostname, threadId)
   prThreadOwnershipCache.delete(key)
   prThreadOwnershipCache.set(key, {
     repoRoot: entry.repoRoot,
+    hostname,
     ownerRepo,
     prNumber: entry.prNumber,
     threadId,
@@ -1241,18 +1250,26 @@ function recordPrThreadOwnership(entry: {
 
 function hasCachedPrThreadOwnership(input: {
   repoRoot: string
+  hostname: string
   ownerRepo: string
   threadId: string
   expectedPrNumber?: number
 }): boolean {
-  const key = makePrThreadOwnershipCacheKey(input.repoRoot, input.threadId)
+  const hostname = normalizeRemoteHostname(input.hostname)
+  const threadId = input.threadId.trim()
+  if (!input.repoRoot || !hostname || !threadId) return false
+  const key = makePrThreadOwnershipCacheKey(input.repoRoot, hostname, threadId)
   const cached = prThreadOwnershipCache.get(key)
   if (!cached) return false
   if (Date.now() >= cached.expiresAt) {
     prThreadOwnershipCache.delete(key)
     return false
   }
-  if (cached.repoRoot !== input.repoRoot || cached.threadId !== input.threadId) {
+  if (
+    cached.repoRoot !== input.repoRoot ||
+    cached.hostname !== hostname ||
+    cached.threadId !== threadId
+  ) {
     return false
   }
   if (cached.ownerRepo !== input.ownerRepo.trim().toLowerCase()) {
@@ -1351,6 +1368,7 @@ const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
       id
       pullRequest {
         number
+        url
         repository {
           nameWithOwner
         }
@@ -1359,45 +1377,97 @@ const PR_REVIEW_THREAD_OWNERSHIP_QUERY = `query($threadId: ID!) {
   }
 }`
 
-function isGithubRemoteHost(rawHost: string): boolean {
-  const host = rawHost
+function normalizeRemoteHostname(rawHost: string): string {
+  return rawHost
     .trim()
     .toLowerCase()
     .replace(/^[^@]+@/, '')
     .replace(/:\d+$/, '')
-  return host === 'github.com' || host.endsWith('.github.com') || host.startsWith('github.')
+    .replace(/\.+$/, '')
 }
 
-function parseGithubRemoteOwnerRepo(remoteUrl: string): string | null {
+function isGithubRemoteHost(rawHost: string): boolean {
+  const host = normalizeRemoteHostname(rawHost)
+  if (!host) return false
+  if (host === 'github.com' || host.endsWith('.github.com')) {
+    return true
+  }
+  const configuredGhHost = process.env.GH_HOST?.trim()
+  if (configuredGhHost) {
+    const normalizedGhHost = normalizeRemoteHostname(
+      configuredGhHost.replace(/^https?:\/\//i, '').replace(/\/.*$/, ''),
+    )
+    if (normalizedGhHost && host === normalizedGhHost) {
+      return true
+    }
+  }
+  return false
+}
+
+interface ParsedRemoteOwnerRepo {
+  hostname: string
+  owner: string
+  name: string
+  ownerRepo: string
+}
+
+function parseGithubRemoteOwnerRepo(remoteUrl: string): ParsedRemoteOwnerRepo | null {
   const trimmed = remoteUrl.trim()
   if (!trimmed) return null
   const httpsMatch = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed)
-  if (httpsMatch && isGithubRemoteHost(httpsMatch[1])) {
-    return `${httpsMatch[2]}/${httpsMatch[3]}`
+  if (httpsMatch) {
+    const hostname = normalizeRemoteHostname(httpsMatch[1])
+    if (!hostname) return null
+    const owner = httpsMatch[2]
+    const name = httpsMatch[3]
+    return { hostname, owner, name, ownerRepo: `${owner}/${name}` }
   }
   const sshMatch = /^(?:ssh:\/\/)?git@([^:/]+)(?::\d+)?[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(
     trimmed,
   )
-  if (sshMatch && isGithubRemoteHost(sshMatch[1])) {
-    return `${sshMatch[2]}/${sshMatch[3]}`
+  if (sshMatch) {
+    const hostname = normalizeRemoteHostname(sshMatch[1])
+    if (!hostname) return null
+    const owner = sshMatch[2]
+    const name = sshMatch[3]
+    return { hostname, owner, name, ownerRepo: `${owner}/${name}` }
   }
   return null
 }
 
 async function resolveLocalOriginOwnerRepo(
+  run: ExecCommandFn,
   repoRoot: string,
-): Promise<{ owner: string; name: string; ownerRepo: string } | null> {
-  const remoteRes = await defaultExecCommand('git', repoRoot, ['remote', 'get-url', 'origin'])
+): Promise<ParsedRemoteOwnerRepo | null> {
+  const remoteRes = await run('git', repoRoot, ['remote', 'get-url', 'origin'])
   if (remoteRes.exitCode !== 0) return null
-  const ownerRepo = parseGithubRemoteOwnerRepo(remoteRes.stdout)
-  if (!ownerRepo) return null
-  const slashIdx = ownerRepo.indexOf('/')
-  if (slashIdx <= 0 || slashIdx >= ownerRepo.length - 1) return null
-  return {
-    owner: ownerRepo.slice(0, slashIdx),
-    name: ownerRepo.slice(slashIdx + 1),
-    ownerRepo,
+  return parseGithubRemoteOwnerRepo(remoteRes.stdout)
+}
+
+async function hasNonOriginGhResolvedRemote(
+  run: ExecCommandFn,
+  repoRoot: string,
+): Promise<boolean> {
+  const res = await run('git', repoRoot, [
+    'config',
+    '--get-regexp',
+    '^remote\\.[^.]+\\.gh-resolved$',
+  ])
+  if (res.exitCode !== 0 || !res.stdout.trim()) return false
+  for (const rawLine of res.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const match = /^remote\.([^.]+)\.gh-resolved\s+(.+)$/i.exec(line)
+    if (!match) continue
+    const remoteName = match[1]
+    const resolvedVal = match[2].trim().toLowerCase()
+    if (remoteName === 'origin') {
+      if (resolvedVal && resolvedVal !== 'base') return true
+    } else if (resolvedVal && resolvedVal !== 'other') {
+      return true
+    }
   }
+  return false
 }
 
 async function verifyPrReviewThreadOwnership(
@@ -1406,16 +1476,17 @@ async function verifyPrReviewThreadOwnership(
   threadId: string,
   expectedPrNumber?: number,
 ): Promise<FsBrowseError | null> {
-  const localOrigin = await resolveLocalOriginOwnerRepo(repoRoot)
+  const localOrigin = await resolveLocalOriginOwnerRepo(run, repoRoot)
   const expectedOwnerRepo = localOrigin?.ownerRepo ?? null
   if (!expectedOwnerRepo && expectedPrNumber === undefined) {
     return null
   }
   if (
-    expectedOwnerRepo &&
+    localOrigin &&
     hasCachedPrThreadOwnership({
       repoRoot,
-      ownerRepo: expectedOwnerRepo,
+      hostname: localOrigin.hostname,
+      ownerRepo: localOrigin.ownerRepo,
       threadId,
       expectedPrNumber,
     })
@@ -1454,6 +1525,7 @@ async function verifyPrReviewThreadOwnership(
         id?: string
         pullRequest?: {
           number?: number
+          url?: string
           repository?: { nameWithOwner?: string } | null
         } | null
       } | null
@@ -1472,6 +1544,8 @@ async function verifyPrReviewThreadOwnership(
   const pr = parsed.data?.node?.pullRequest
   const actualOwnerRepo = pr?.repository?.nameWithOwner?.trim() ?? ''
   const actualPrNumber = typeof pr?.number === 'number' ? pr.number : null
+  const actualPrUrlMeta = typeof pr?.url === 'string' ? parsePrUrlOwnerRepo(pr.url) : null
+  const actualHostname = actualPrUrlMeta?.hostname ?? localOrigin?.hostname ?? ''
   if (
     !pr ||
     (expectedOwnerRepo && actualOwnerRepo.toLowerCase() !== expectedOwnerRepo.toLowerCase()) ||
@@ -1483,9 +1557,10 @@ async function verifyPrReviewThreadOwnership(
       error: 'Review thread does not belong to the target repository or pull request',
     }
   }
-  if (actualOwnerRepo && actualPrNumber !== null) {
+  if (actualHostname && actualOwnerRepo && actualPrNumber !== null) {
     recordPrThreadOwnership({
       repoRoot,
+      hostname: actualHostname,
       ownerRepo: actualOwnerRepo,
       prNumber: actualPrNumber,
       threadId,
@@ -1502,12 +1577,14 @@ function isValidGraphqlNodeId(value: string): boolean {
 
 function parsePrUrlOwnerRepo(
   url: string,
-): { owner: string; name: string; prNumber: number } | null {
-  const match = /https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url.trim())
+): { hostname: string; owner: string; name: string; prNumber: number } | null {
+  const match = /https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url.trim())
   if (!match) return null
-  const prNumber = Number.parseInt(match[3], 10)
+  const hostname = normalizeRemoteHostname(match[1])
+  if (!hostname) return null
+  const prNumber = Number.parseInt(match[4], 10)
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return null
-  return { owner: match[1], name: match[2], prNumber }
+  return { hostname, owner: match[2], name: match[3], prNumber }
 }
 
 function isGhInsufficientScopeError(message: string): boolean {
@@ -1669,7 +1746,7 @@ async function resolvePrMetadataViaGhView(
   branch: string | null,
   inputPrNumber?: number,
 ): Promise<
-  | { ok: true; owner: string; name: string; prNumber: number; prUrl: string }
+  | { ok: true; hostname: string; owner: string; name: string; prNumber: number; prUrl: string }
   | { ok: false; response: PrReviewThreadsResult | FsBrowseError }
 > {
   const viewArgs = ['pr', 'view']
@@ -1799,6 +1876,7 @@ async function resolvePrMetadataViaGhView(
   }
   return {
     ok: true,
+    hostname: parsedOwnerRepo.hostname,
     owner: parsedOwnerRepo.owner,
     name: parsedOwnerRepo.name,
     prNumber,
@@ -1811,6 +1889,7 @@ async function fetchPrReviewThreadsPages(
   repoRoot: string,
   branch: string | null,
   target: {
+    hostname: string
     owner: string
     name: string
     prNumber: number
@@ -1824,6 +1903,7 @@ async function fetchPrReviewThreadsPages(
       kind: 'ok'
       prNumber: number
       prUrl: string
+      hostname: string
       ownerRepo: string
       threads: PrReviewThread[]
       threadsTruncated: boolean
@@ -2021,6 +2101,7 @@ async function fetchPrReviewThreadsPages(
   }
 
   const parsedUrlMeta = resolvedPrUrl ? parsePrUrlOwnerRepo(resolvedPrUrl) : null
+  const hostname = parsedUrlMeta?.hostname ?? target.hostname
   const ownerRepo = parsedUrlMeta
     ? `${parsedUrlMeta.owner}/${parsedUrlMeta.name}`
     : `${target.owner}/${target.name}`
@@ -2029,6 +2110,7 @@ async function fetchPrReviewThreadsPages(
     kind: 'ok',
     prNumber: resolvedPrNumber,
     prUrl: resolvedPrUrl,
+    hostname,
     ownerRepo,
     threads,
     threadsTruncated,
@@ -2075,15 +2157,21 @@ export async function listPrReviewThreads(input: {
     kind: 'ok'
     prNumber: number
     prUrl: string
+    hostname: string
     ownerRepo: string
     threads: PrReviewThread[]
     threadsTruncated: boolean
   } | null = null
 
   if (input.prNumber !== undefined) {
-    const localOrigin = await resolveLocalOriginOwnerRepo(repoRoot)
-    if (localOrigin) {
+    const localOrigin = await resolveLocalOriginOwnerRepo(run, repoRoot)
+    if (
+      localOrigin &&
+      isGithubRemoteHost(localOrigin.hostname) &&
+      !(await hasNonOriginGhResolvedRemote(run, repoRoot))
+    ) {
       const directRes = await fetchPrReviewThreadsPages(run, repoRoot, branch, {
+        hostname: localOrigin.hostname,
         owner: localOrigin.owner,
         name: localOrigin.name,
         prNumber: input.prNumber,
@@ -2099,6 +2187,7 @@ export async function listPrReviewThreads(input: {
     const viewMeta = await resolvePrMetadataViaGhView(run, repoRoot, branch, input.prNumber)
     if (!viewMeta.ok) return viewMeta.response
     const fallbackRes = await fetchPrReviewThreadsPages(run, repoRoot, branch, {
+      hostname: viewMeta.hostname,
       owner: viewMeta.owner,
       name: viewMeta.name,
       prNumber: viewMeta.prNumber,
@@ -2124,10 +2213,11 @@ export async function listPrReviewThreads(input: {
     pageResult = fallbackRes
   }
 
-  const { prNumber, prUrl, ownerRepo, threads, threadsTruncated } = pageResult
+  const { prNumber, prUrl, hostname, ownerRepo, threads, threadsTruncated } = pageResult
   for (const thread of threads) {
     recordPrThreadOwnership({
       repoRoot,
+      hostname,
       ownerRepo,
       prNumber,
       threadId: thread.id,

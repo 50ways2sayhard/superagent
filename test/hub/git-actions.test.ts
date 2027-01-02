@@ -18,6 +18,7 @@ import { workspaceRoutes } from '../../src/api/routes/workspace.ts'
 import {
   commitGitChanges,
   createPr,
+  defaultExecCommand,
   getPrStatus,
   listGithubRepos,
   listPrReviewThreads,
@@ -44,6 +45,15 @@ function git(cwd: string, args: string[]) {
       GIT_COMMITTER_EMAIL: 'test@example.com',
     },
   })
+}
+
+function withLocalGitExec(ghExec: ExecCommandFn): ExecCommandFn {
+  return (binary, cwd, args, timeoutMs) => {
+    if (binary === 'git') {
+      return defaultExecCommand(binary, cwd, args, timeoutMs)
+    }
+    return ghExec(binary, cwd, args, timeoutMs)
+  }
 }
 
 function makeTempDir(t: test.TestContext, prefix: string): string {
@@ -1225,7 +1235,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
     threadId: 'PRRT_kwDO_1',
     body: 'Fixed in latest commit!',
     allowHostPaths: true,
-    exec: async (binary, _cwd, args) => {
+    exec: withLocalGitExec(async (binary, _cwd, args) => {
       assert.equal(binary, 'gh')
       capturedReplyArgs.push(args)
       return {
@@ -1247,7 +1257,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in replyRes))
   assert.equal(replyRes.ok, true)
@@ -1259,7 +1269,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
 
   // Resolve and unresolve mutations
   const capturedResolveQueries: string[] = []
-  const resolveExec: ExecCommandFn = async (_bin, _cwd, args) => {
+  const resolveExec: ExecCommandFn = withLocalGitExec(async (_bin, _cwd, args) => {
     const queryArg = args.find((a) => a.startsWith('query=')) ?? ''
     capturedResolveQueries.push(queryArg)
     const isUnresolve = queryArg.includes('unresolveReviewThread')
@@ -1274,7 +1284,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
       timedOut: false,
       enoent: false,
     }
-  }
+  })
 
   const resolvedRes = await setPrReviewThreadResolved({
     path: repoDir,
@@ -1304,7 +1314,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
     threadId: 'PRRT_kwDO_1',
     resolved: true,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: JSON.stringify({
         errors: [{ message: 'Resource not accessible by personal access token (HTTP 403)' }],
       }),
@@ -1312,7 +1322,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
       exitCode: 0,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in scopeErr)
   assert.equal(scopeErr.status, 403)
@@ -1324,13 +1334,13 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
     threadId: 'PRRT_kwDO_1',
     body: 'Thanks!',
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: '',
       stderr: 'Your authentication token is missing required scopes [repo]',
       exitCode: 1,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in missingScopeReplyErr)
   assert.equal(missingScopeReplyErr.status, 403)
@@ -1341,13 +1351,13 @@ test('replyToPrReviewThread and setPrReviewThreadResolved invoke GraphQL mutatio
     threadId: 'PRRT_kwDO_1',
     resolved: true,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: '',
       stderr: 'missing required scopes: write:discussion',
       exitCode: 1,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in missingScopeResolveErr)
   assert.equal(missingScopeResolveErr.status, 403)
@@ -1461,7 +1471,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
     body: 'Hello',
     prNumber: 12,
     allowHostPaths: true,
-    exec: async (_bin, _cwd, args) => {
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
       const query = args.find((a) => a.startsWith('query=')) ?? ''
       assert.match(query, /PullRequestReviewThread/)
       return {
@@ -1481,7 +1491,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok('error' in mismatchRepo)
   assert.equal(mismatchRepo.status, 403)
@@ -1494,7 +1504,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
     resolved: true,
     prNumber: 12,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: JSON.stringify({
         data: {
           node: {
@@ -1510,7 +1520,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
       exitCode: 0,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in mismatchPr)
   assert.equal(mismatchPr.status, 403)
@@ -1524,7 +1534,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
     resolved: true,
     prNumber: 12,
     allowHostPaths: true,
-    exec: async () => {
+    exec: withLocalGitExec(async () => {
       callIdx++
       if (callIdx === 1) {
         return {
@@ -1554,7 +1564,7 @@ test('replyToPrReviewThread and setPrReviewThreadResolved verify threadId repo a
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in matched))
   assert.equal(matched.isResolved, true)
@@ -1571,7 +1581,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
     path: repoDir,
     prNumber: 142,
     allowHostPaths: true,
-    exec: async (binary, _cwd, args) => {
+    exec: withLocalGitExec(async (binary, _cwd, args) => {
       assert.equal(binary, 'gh')
       listCalls.push(args)
       assert.notEqual(
@@ -1624,7 +1634,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
 
   assert.ok(!('error' in listRes))
@@ -1642,7 +1652,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
     body: 'Done!',
     prNumber: 142,
     allowHostPaths: true,
-    exec: async (binary, _cwd, args) => {
+    exec: withLocalGitExec(async (binary, _cwd, args) => {
       assert.equal(binary, 'gh')
       replyCalls.push(args)
       const query = args.find((a) => a.startsWith('query=')) ?? ''
@@ -1665,7 +1675,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in replyRes))
   assert.equal(replyCalls.length, 1)
@@ -1679,7 +1689,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
     resolved: true,
     prNumber: 142,
     allowHostPaths: true,
-    exec: async (binary, _cwd, args) => {
+    exec: withLocalGitExec(async (binary, _cwd, args) => {
       assert.equal(binary, 'gh')
       resolveCalls.push(args)
       const query = args.find((a) => a.startsWith('query=')) ?? ''
@@ -1697,7 +1707,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in resolveRes))
   assert.equal(resolveCalls.length, 1)
@@ -1711,7 +1721,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
     body: 'Verified via GraphQL',
     prNumber: 142,
     allowHostPaths: true,
-    exec: async (_bin, _cwd, args) => {
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
       uncachedReplyCalls.push(args)
       const query = args.find((a) => a.startsWith('query=')) ?? ''
       if (query.includes('... on PullRequestReviewThread')) {
@@ -1751,7 +1761,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in uncachedReply))
   assert.equal(uncachedReplyCalls.length, 2)
@@ -1763,7 +1773,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
     resolved: true,
     prNumber: 142,
     allowHostPaths: true,
-    exec: async (_bin, _cwd, args) => {
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
       cachedResolveAfterVerifyCalls.push(args)
       const query = args.find((a) => a.startsWith('query=')) ?? ''
       assert.match(query, /resolveReviewThread/)
@@ -1780,7 +1790,7 @@ test('listPrReviewThreads resolves GitHub origin locally when prNumber is known 
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in cachedResolveAfterVerify))
   assert.equal(cachedResolveAfterVerifyCalls.length, 1)
@@ -1797,7 +1807,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
     path: gitlabRepo,
     prNumber: 77,
     allowHostPaths: true,
-    exec: async (_bin, _cwd, args) => {
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
       nonGithubCalls.push(args)
       if (args[0] === 'pr' && args[1] === 'view') {
         return {
@@ -1831,7 +1841,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in nonGithubRes))
   assert.equal(nonGithubCalls.length, 2)
@@ -1849,7 +1859,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
     path: forkRepo,
     prNumber: 88,
     allowHostPaths: true,
-    exec: async (_bin, _cwd, args) => {
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
       forkCalls.push(args)
       if (args[0] === 'api' && args[1] === 'graphql' && args.includes('owner=contributor')) {
         return {
@@ -1908,7 +1918,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
         timedOut: false,
         enoent: false,
       }
-    },
+    }),
   })
   assert.ok(!('error' in forkRes))
   assert.equal(forkCalls.length, 3)
@@ -1926,7 +1936,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
     path: cachedRepo,
     prNumber: 55,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: JSON.stringify({
         data: {
           repository: {
@@ -1954,7 +1964,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
       exitCode: 0,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok(!('error' in seedRes))
 
@@ -1965,7 +1975,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
     resolved: true,
     prNumber: 99,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: JSON.stringify({
         data: {
           node: {
@@ -1981,7 +1991,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
       exitCode: 0,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in wrongPrErr)
   assert.equal(wrongPrErr.status, 403)
@@ -1995,7 +2005,7 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
     body: 'Should fail after origin change',
     prNumber: 55,
     allowHostPaths: true,
-    exec: async () => ({
+    exec: withLocalGitExec(async () => ({
       stdout: JSON.stringify({
         data: {
           node: {
@@ -2011,9 +2021,342 @@ test('listPrReviewThreads falls back to gh pr view for non-GitHub remotes and nu
       exitCode: 0,
       timedOut: false,
       enoent: false,
-    }),
+    })),
   })
   assert.ok('error' in wrongRepoErr)
   assert.equal(wrongRepoErr.status, 403)
   assert.equal(wrongRepoErr.code, 'THREAD_REPO_MISMATCH')
+})
+
+test('PR thread ownership enforces checks on GHES/SSH-alias remotes, scopes cache by hostname, rejects spoofed hosts, uses injected exec, and respects gh-resolved', async (t) => {
+  // 1. GHES and SSH alias remotes MUST NOT fail-open when prNumber is omitted
+  for (const remoteUrl of [
+    'https://ghe.corp.internal/acme/superagent.git',
+    'git@github-work:acme/superagent.git',
+  ]) {
+    const repoDir = makeTempDir(t, 'sa-git-pr-ghes-ownership-')
+    initRepo(repoDir)
+    git(repoDir, ['remote', 'add', 'origin', remoteUrl])
+
+    let ownershipQueried = false
+    const errRes = await replyToPrReviewThread({
+      path: repoDir,
+      threadId: 'PRRT_ghes_mismatch',
+      body: 'Should verify ownership',
+      allowHostPaths: true,
+      exec: withLocalGitExec(async (_bin, _cwd, args) => {
+        const query = args.find((a) => a.startsWith('query=')) ?? ''
+        assert.match(query, /PullRequestReviewThread/)
+        ownershipQueried = true
+        return {
+          stdout: JSON.stringify({
+            data: {
+              node: {
+                id: 'PRRT_ghes_mismatch',
+                pullRequest: {
+                  number: 10,
+                  url: 'https://ghe.corp.internal/other/repo/pull/10',
+                  repository: { nameWithOwner: 'other/repo' },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }),
+    })
+    assert.equal(ownershipQueried, true, `ownership query must run for ${remoteUrl}`)
+    assert.ok('error' in errRes)
+    assert.equal(errRes.status, 403)
+    assert.equal(errRes.code, 'THREAD_REPO_MISMATCH')
+  }
+
+  // 2. Spoofed hosts (github.evil.com, github.com.evil.com) must NOT be treated as GitHub hosts for local fast-path
+  for (const evilRemote of [
+    'https://github.evil.com/acme/superagent.git',
+    'https://github.com.evil.com/acme/superagent.git',
+  ]) {
+    const repoDir = makeTempDir(t, 'sa-git-pr-spoofed-host-')
+    initRepo(repoDir)
+    git(repoDir, ['remote', 'add', 'origin', evilRemote])
+
+    const ghCalls: string[][] = []
+    const res = await listPrReviewThreads({
+      path: repoDir,
+      prNumber: 41,
+      allowHostPaths: true,
+      exec: withLocalGitExec(async (_bin, _cwd, args) => {
+        ghCalls.push(args)
+        if (args[0] === 'pr' && args[1] === 'view') {
+          return {
+            stdout: JSON.stringify({
+              number: 41,
+              url: 'https://github.com/acme/superagent/pull/41',
+            }),
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+            enoent: false,
+          }
+        }
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  number: 41,
+                  url: 'https://github.com/acme/superagent/pull/41',
+                  reviewThreads: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [],
+                  },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }),
+    })
+    assert.ok(!('error' in res))
+    assert.equal(ghCalls.length, 2, `spoofed remote ${evilRemote} must fall back to gh pr view`)
+    assert.equal(ghCalls[0]?.[0], 'pr')
+    assert.equal(ghCalls[0]?.[1], 'view')
+  }
+
+  // 3. Switching origin hostname (same owner/repo & prNumber) must miss cache and re-verify ownership
+  const hostSwitchRepo = makeTempDir(t, 'sa-git-pr-host-switch-')
+  initRepo(hostSwitchRepo)
+  git(hostSwitchRepo, ['remote', 'add', 'origin', 'https://github.com/acme/superagent.git'])
+
+  const seedHostRes = await listPrReviewThreads({
+    path: hostSwitchRepo,
+    prNumber: 60,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async () => ({
+      stdout: JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              number: 60,
+              url: 'https://github.com/acme/superagent/pull/60',
+              reviewThreads: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  {
+                    id: 'PRRT_host_60',
+                    path: 'src/a.ts',
+                    line: 1,
+                    isResolved: false,
+                    isOutdated: false,
+                    comments: { nodes: [] },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    })),
+  })
+  assert.ok(!('error' in seedHostRes))
+
+  git(hostSwitchRepo, [
+    'remote',
+    'set-url',
+    'origin',
+    'https://ghe.corp.internal/acme/superagent.git',
+  ])
+  const switchedGhCalls: string[][] = []
+  const switchedRes = await setPrReviewThreadResolved({
+    path: hostSwitchRepo,
+    threadId: 'PRRT_host_60',
+    resolved: true,
+    prNumber: 60,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
+      switchedGhCalls.push(args)
+      const query = args.find((a) => a.startsWith('query=')) ?? ''
+      if (query.includes('... on PullRequestReviewThread')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              node: {
+                id: 'PRRT_host_60',
+                pullRequest: {
+                  number: 60,
+                  url: 'https://ghe.corp.internal/acme/superagent/pull/60',
+                  repository: { nameWithOwner: 'acme/superagent' },
+                },
+              },
+            },
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          data: { resolveReviewThread: { thread: { id: 'PRRT_host_60', isResolved: true } } },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }),
+  })
+  assert.ok(!('error' in switchedRes))
+  assert.equal(
+    switchedGhCalls.length,
+    2,
+    'changing origin hostname must miss ownership cache and re-run ownership query',
+  )
+
+  // 4. Explicit GH_HOST allows GHES fast-path, and injected exec handles git remote resolution
+  const injectedRepo = makeTempDir(t, 'sa-git-pr-injected-run-')
+  initRepo(injectedRepo)
+  const prevGhHost = process.env.GH_HOST
+  process.env.GH_HOST = 'ghe.corp.internal'
+  t.after(() => {
+    if (prevGhHost === undefined) delete process.env.GH_HOST
+    else process.env.GH_HOST = prevGhHost
+  })
+
+  const injectedCalls: Array<{ binary: string; args: string[] }> = []
+  const injectedRes = await listPrReviewThreads({
+    path: injectedRepo,
+    prNumber: 73,
+    allowHostPaths: true,
+    exec: async (binary, _cwd, args) => {
+      injectedCalls.push({ binary, args })
+      if (binary === 'git' && args[0] === 'remote' && args[1] === 'get-url') {
+        return {
+          stdout: 'https://ghe.corp.internal/corp/platform.git\n',
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      if (binary === 'git' && args[0] === 'config') {
+        return { stdout: '', stderr: '', exitCode: 1, timedOut: false, enoent: false }
+      }
+      assert.equal(binary, 'gh')
+      assert.equal(args[0], 'api')
+      assert.ok(args.includes('owner=corp'))
+      assert.ok(args.includes('name=platform'))
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 73,
+                url: 'https://ghe.corp.internal/corp/platform/pull/73',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    },
+  })
+  assert.ok(!('error' in injectedRes))
+  assert.equal(
+    injectedCalls.some((c) => c.binary === 'git' && c.args[0] === 'remote'),
+    true,
+    'resolveLocalOriginOwnerRepo must use injected exec',
+  )
+  assert.equal(
+    injectedCalls.filter((c) => c.binary === 'gh').length,
+    1,
+    'GH_HOST matching remote should use single-call GraphQL fast-path',
+  )
+
+  // 5. Fork with gh repo set-default pointing to upstream (remote.upstream.gh-resolved = base) skips origin fast-path
+  const defaultUpstreamRepo = makeTempDir(t, 'sa-git-pr-gh-resolved-')
+  initRepo(defaultUpstreamRepo)
+  git(defaultUpstreamRepo, [
+    'remote',
+    'add',
+    'origin',
+    'https://github.com/fork-user/superagent.git',
+  ])
+  git(defaultUpstreamRepo, [
+    'remote',
+    'add',
+    'upstream',
+    'https://github.com/upstream-org/superagent.git',
+  ])
+  git(defaultUpstreamRepo, ['config', 'remote.upstream.gh-resolved', 'base'])
+
+  const ghResolvedCalls: string[][] = []
+  const ghResolvedRes = await listPrReviewThreads({
+    path: defaultUpstreamRepo,
+    prNumber: 12,
+    allowHostPaths: true,
+    exec: withLocalGitExec(async (_bin, _cwd, args) => {
+      ghResolvedCalls.push(args)
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 12,
+            url: 'https://github.com/upstream-org/superagent/pull/12',
+          }),
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          enoent: false,
+        }
+      }
+      assert.ok(
+        args.includes('owner=upstream-org'),
+        'must query upstream-org via gh pr view rather than hitting same-number PR on fork origin',
+      )
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 12,
+                url: 'https://github.com/upstream-org/superagent/pull/12',
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }),
+  })
+  assert.ok(!('error' in ghResolvedRes))
+  assert.equal(ghResolvedCalls.length, 2)
+  assert.equal(ghResolvedCalls[0]?.[0], 'pr')
+  assert.equal(ghResolvedCalls[0]?.[1], 'view')
+  assert.equal(ghResolvedRes.prUrl, 'https://github.com/upstream-org/superagent/pull/12')
 })
