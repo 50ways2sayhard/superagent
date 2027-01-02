@@ -33,6 +33,7 @@ import 'center/project_mention.dart';
 import '../state/right_dock_cubit.dart';
 import '../state/shell_layout_cubit.dart';
 import 'ui_action_coordinator.dart';
+import 'deep_link_coordinator.dart';
 import 'desktop_notification_coordinator.dart';
 import 'center/center_stage_pane.dart';
 import 'center/workbench_composer.dart';
@@ -761,123 +762,130 @@ class _LobeShellViewState extends State<LobeShellView> {
                       child: DesktopNotificationCoordinator(
                         onBeforeNavigate: () =>
                             _closeQuickSearch(restoreFocus: false),
-                        child: TicketActionOutcomeListener(
-                          child: Builder(
-                            builder: (toastCtx) => _ShellShortcutsScope(
-                              terminalFocused: _terminalFocused,
-                              rightInspectorOpen: viewport.rightDockVisible,
-                              quickSearchOpen: _quickSearchOpen,
-                              sizeClass: sizeClass,
-                              onFocusSearch: () => _openQuickSearch(toastCtx),
-                              onToggleSidebar: () =>
-                                  _handleFoldShortcut(toastCtx),
-                              onToggleRightDock: () =>
-                                  _toggleRightDock(toastCtx),
-                              onNewTerminalTab: () =>
-                                  _openNewTerminalTab(toastCtx),
-                              onFocusComposer: () =>
-                                  _focusMainComposer(toastCtx),
-                              onToggleShortcutsHelp: () =>
-                                  _toggleShortcutsDialog(toastCtx),
-                              child: FocusScope(
-                                node: _shellFocusScopeNode,
-                                autofocus: true,
-                                child: ModalOverlayShell(
-                                  active: _quickSearchOpen,
-                                  debugLabel: 'shell.quickSearch',
-                                  scrimKey: const Key(
-                                    'shell.quickSearch.scrim',
-                                  ),
-                                  restoreFocusOnClose:
-                                      _quickSearchRestoreFocusOnClose,
-                                  onDismiss: _closeQuickSearch,
-                                  overlay: Builder(
-                                    builder: (paletteCtx) {
-                                      final isAdmin = paletteCtx
-                                          .select<ConnectionBloc?, bool>(
-                                            (b) => b?.state.user?.admin == true,
-                                          );
-                                      final canAddTerminal = paletteCtx
-                                          .select<RightDockCubit?, bool>(
-                                            (c) =>
-                                                c?.state.canAddTerminalTab ??
-                                                false,
-                                          );
-                                      return QuickSearchOverlay(
-                                        onDismiss: _closeQuickSearch,
-                                        commands:
-                                            defaultShellQuickSearchCommands(
-                                              isMacOs: isMacOsShortcutPlatform(
-                                                paletteCtx,
+                        child: DeepLinkCoordinator(
+                          onBeforeNavigate: () =>
+                              _closeQuickSearch(restoreFocus: false),
+                          child: TicketActionOutcomeListener(
+                            child: Builder(
+                              builder: (toastCtx) => _ShellShortcutsScope(
+                                terminalFocused: _terminalFocused,
+                                rightInspectorOpen: viewport.rightDockVisible,
+                                quickSearchOpen: _quickSearchOpen,
+                                sizeClass: sizeClass,
+                                onFocusSearch: () => _openQuickSearch(toastCtx),
+                                onToggleSidebar: () =>
+                                    _handleFoldShortcut(toastCtx),
+                                onToggleRightDock: () =>
+                                    _toggleRightDock(toastCtx),
+                                onNewTerminalTab: () =>
+                                    _openNewTerminalTab(toastCtx),
+                                onFocusComposer: () =>
+                                    _focusMainComposer(toastCtx),
+                                onToggleShortcutsHelp: () =>
+                                    _toggleShortcutsDialog(toastCtx),
+                                child: FocusScope(
+                                  node: _shellFocusScopeNode,
+                                  autofocus: true,
+                                  child: ModalOverlayShell(
+                                    active: _quickSearchOpen,
+                                    debugLabel: 'shell.quickSearch',
+                                    scrimKey: const Key(
+                                      'shell.quickSearch.scrim',
+                                    ),
+                                    restoreFocusOnClose:
+                                        _quickSearchRestoreFocusOnClose,
+                                    onDismiss: _closeQuickSearch,
+                                    overlay: Builder(
+                                      builder: (paletteCtx) {
+                                        final isAdmin = paletteCtx
+                                            .select<ConnectionBloc?, bool>(
+                                              (b) =>
+                                                  b?.state.user?.admin == true,
+                                            );
+                                        final canAddTerminal = paletteCtx
+                                            .select<RightDockCubit?, bool>(
+                                              (c) =>
+                                                  c?.state.canAddTerminalTab ??
+                                                  false,
+                                            );
+                                        return QuickSearchOverlay(
+                                          onDismiss: _closeQuickSearch,
+                                          commands:
+                                              defaultShellQuickSearchCommands(
+                                                isMacOs:
+                                                    isMacOsShortcutPlatform(
+                                                      paletteCtx,
+                                                    ),
+                                                canCreateTerminal:
+                                                    kTerminalNativeSupported &&
+                                                    isAdmin &&
+                                                    canAddTerminal,
                                               ),
-                                              canCreateTerminal:
-                                                  kTerminalNativeSupported &&
-                                                  isAdmin &&
-                                                  canAddTerminal,
+                                          onExecuteCommand: (cmd) =>
+                                              _handleExecuteQuickSearchCommand(
+                                                toastCtx,
+                                                cmd,
+                                              ),
+                                          onSelectTicket: (t) =>
+                                              _handleQuickSearchSelectTicket(
+                                                toastCtx,
+                                                t,
+                                              ),
+                                          onSelectPlan: (p) =>
+                                              _handleQuickSearchSelectPlan(
+                                                toastCtx,
+                                                p,
+                                              ),
+                                          onSelectDeliverable: (d) =>
+                                              _handleQuickSearchSelectDeliverable(
+                                                toastCtx,
+                                                d,
+                                              ),
+                                          onApplyToWorkSearch: (q) =>
+                                              _handleQuickSearchApplyToWork(
+                                                toastCtx,
+                                                q,
+                                              ),
+                                        );
+                                      },
+                                    ),
+                                    child: Material(
+                                      type: MaterialType.canvas,
+                                      color: context.visualTokens.canvas,
+                                      child: Column(
+                                        children: [
+                                          const _ScopedShellBannerHost(),
+                                          Expanded(
+                                            child: ColoredBox(
+                                              color:
+                                                  context.visualTokens.canvas,
+                                              child: switch (sizeClass) {
+                                                WindowSizeClass.expanded ||
+                                                WindowSizeClass.medium =>
+                                                  _buildDesktopOrMediumLayout(
+                                                    toastCtx,
+                                                    layout,
+                                                    viewport: viewport,
+                                                    maxWidth:
+                                                        constraints.maxWidth,
+                                                  ),
+                                                WindowSizeClass.compact =>
+                                                  _buildCompactLayout(
+                                                    toastCtx,
+                                                    layout,
+                                                    maxWidth:
+                                                        constraints.maxWidth,
+                                                  ),
+                                              },
                                             ),
-                                        onExecuteCommand: (cmd) =>
-                                            _handleExecuteQuickSearchCommand(
-                                              toastCtx,
-                                              cmd,
-                                            ),
-                                        onSelectTicket: (t) =>
-                                            _handleQuickSearchSelectTicket(
-                                              toastCtx,
-                                              t,
-                                            ),
-                                        onSelectPlan: (p) =>
-                                            _handleQuickSearchSelectPlan(
-                                              toastCtx,
-                                              p,
-                                            ),
-                                        onSelectDeliverable: (d) =>
-                                            _handleQuickSearchSelectDeliverable(
-                                              toastCtx,
-                                              d,
-                                            ),
-                                        onApplyToWorkSearch: (q) =>
-                                            _handleQuickSearchApplyToWork(
-                                              toastCtx,
-                                              q,
-                                            ),
-                                      );
-                                    },
-                                  ),
-                                  child: Material(
-                                    type: MaterialType.canvas,
-                                    color: context.visualTokens.canvas,
-                                    child: Column(
-                                      children: [
-                                        const _ScopedShellBannerHost(),
-                                        Expanded(
-                                          child: ColoredBox(
-                                            color: context.visualTokens.canvas,
-                                            child: switch (sizeClass) {
-                                              WindowSizeClass.expanded ||
-                                              WindowSizeClass.medium =>
-                                                _buildDesktopOrMediumLayout(
-                                                  toastCtx,
-                                                  layout,
-                                                  viewport: viewport,
-                                                  maxWidth:
-                                                      constraints.maxWidth,
-                                                ),
-                                              WindowSizeClass.compact =>
-                                                _buildCompactLayout(
-                                                  toastCtx,
-                                                  layout,
-                                                  maxWidth:
-                                                      constraints.maxWidth,
-                                                ),
-                                            },
                                           ),
-                                        ),
-                                        if (sizeClass ==
-                                            WindowSizeClass.compact)
-                                          _CompactBottomNav(
-                                            section: layout.section,
-                                          ),
-                                      ],
+                                          if (sizeClass ==
+                                              WindowSizeClass.compact)
+                                            _CompactBottomNav(
+                                              section: layout.section,
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),

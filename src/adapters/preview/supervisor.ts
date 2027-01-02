@@ -11,6 +11,7 @@ import {
   launchConfigPathFor,
   parseLaunchConfigText,
   resolveConfinedCwd,
+  validateReadyPath,
   writeLaunchConfig,
 } from '../../config/launch.ts'
 import {
@@ -107,11 +108,17 @@ async function probeTcpPort(port: number, host = '127.0.0.1', timeoutMs = 400): 
   })
 }
 
-async function probeHttpReady(url: string, readyPath: string, port: number): Promise<boolean> {
+export async function probeHttpReady(
+  url: string,
+  readyPath: string,
+  port: number,
+): Promise<boolean> {
+  const checked = validateReadyPath(readyPath, url)
+  if (!checked.ok) return false
+  const target = checked.resolvedUrl
   const tcpUp = (await probeTcpPort(port, '127.0.0.1')) || (await probeTcpPort(port, '::1'))
   if (!tcpUp) return false
   try {
-    const target = new URL(readyPath, url).toString()
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 1500)
     try {

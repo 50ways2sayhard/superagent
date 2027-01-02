@@ -12,6 +12,7 @@ class MainFlutterWindow: NSWindow {
   private var systemFontsChannel: FlutterMethodChannel?
   private var windowDragChannel: FlutterMethodChannel?
   private var notificationsChannel: FlutterMethodChannel?
+  private var deepLinksChannel: FlutterMethodChannel?
   private var titlebarMouseTarget: NSView?
   private var rightTitlebarMouseTarget: NSView?
   private var lastLeftMouseEvent: NSEvent?
@@ -208,6 +209,27 @@ class MainFlutterWindow: NSWindow {
     self.notificationsChannel = notifications
     if let appDelegate = NSApp.delegate as? AppDelegate {
       appDelegate.notificationsChannel = notifications
+    }
+
+    let deepLinks = FlutterMethodChannel(
+      name: "superagent/deep_links",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    deepLinks.setMethodCallHandler { call, result in
+      switch call.method {
+      case "consumePendingDeepLinks":
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+          result(appDelegate.consumePendingDeepLinks())
+        } else {
+          result([String]())
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.deepLinksChannel = deepLinks
+    if let appDelegate = NSApp.delegate as? AppDelegate {
+      appDelegate.deepLinksChannel = deepLinks
     }
 
     // Immersive transparent titlebar: the Flutter chrome band extends to the

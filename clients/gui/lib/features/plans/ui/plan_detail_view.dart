@@ -13,6 +13,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../governance/state/governance_bloc.dart';
+import '../../governance/ui/shared/governance_slice_activation_mixin.dart';
 import '../../insights/state/insights_bloc.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../state/plans_bloc.dart';
@@ -81,7 +82,9 @@ class PlanDetailPaneData {
   });
 }
 
-class _PlanDetailPaneState extends State<PlanDetailPane> {
+class _PlanDetailPaneState extends State<PlanDetailPane>
+    with GovernanceSliceActivationMixin<PlanDetailPane> {
+  static const _requiredSlices = {GovernanceSlice.watches};
   late _PlanDetailMode _mode;
   String? _selectedStepKey;
   bool _metaExpanded = false;
@@ -94,6 +97,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
   Timer? _hooksScrollFollowupTimer;
+
+  @override
+  Set<GovernanceSlice> get requiredGovernanceSlices => _requiredSlices;
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
       plan.status == PlanStatus.pendingAcceptance ||
