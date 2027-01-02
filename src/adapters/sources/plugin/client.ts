@@ -5,6 +5,12 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { PluginIntegrationSettings } from '../../../domain/integration.ts'
 import { SA_EXT_PROTOCOL_VERSION, type JsonRpcResponse } from '../../../protocol/extension.ts'
+import {
+  PendingRpcTracker,
+  StderrTailBuffer,
+  buildSafeStdioEnv,
+  terminateChildProcess,
+} from '../stdio-process.ts'
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_FRAME_BYTES = 256 * 1024
@@ -12,30 +18,6 @@ const DEFAULT_MAX_PENDING_FRAMES = 64
 const DEFAULT_MAX_BATCH_PER_TICK = 10
 const DEFAULT_GRACEFUL_STOP_MS = 3_000
 const DEFAULT_SIGKILL_DELAY_MS = 1_500
-const MAX_STDERR_BYTES = 4 * 1024
-
-const SAFE_ENV_KEYS = [
-  'PATH',
-  'HOME',
-  'USER',
-  'LANG',
-  'LC_ALL',
-  'TMPDIR',
-  'TEMP',
-  'TMP',
-  'SHELL',
-  'TERM',
-  'NO_COLOR',
-  'NODE_OPTIONS',
-  'SSL_CERT_FILE',
-  'NODE_EXTRA_CA_CERTS',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-]
 
 export interface PluginProcessClientOptions {
   integrationId: string
@@ -51,31 +33,21 @@ export interface PluginProcessClientOptions {
   onExit?: (info: { code: number | null; signal: NodeJS.Signals | null; stderr: string }) => void
 }
 
-interface PendingRpc {
-  resolve(result: unknown): void
-  reject(err: Error): void
-  timer: NodeJS.Timeout
-}
-
 export function buildPluginEnv(
   integrationId: string,
   customEnv: Record<string, string> | undefined,
   baseEnv: NodeJS.ProcessEnv,
   dataDir?: string,
 ): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {}
-  for (const key of SAFE_ENV_KEYS) {
-    if (baseEnv[key] !== undefined) out[key] = baseEnv[key]
-  }
-  out.SA_INTEGRATION_ID = integrationId
-  out.SA_PROTOCOL_VERSION = SA_EXT_PROTOCOL_VERSION
-  if (dataDir) out.SA_DATA_DIR = dataDir
-  if (customEnv) {
-    for (const [k, v] of Object.entries(customEnv)) {
-      out[k] = v
-    }
-  }
-  return out
+  return buildSafeStdioEnv(
+    baseEnv,
+    {
+      SA_INTEGRATION_ID: integrationId,
+      SA_PROTOCOL_VERSION: SA_EXT_PROTOCOL_VERSION,
+      ...(dataDir ? { SA_DATA_DIR: dataDir } : {}),
+    },
+    customEnv,
+  )
 }
 
 export class PluginProcessClient {
@@ -96,11 +68,10 @@ export class PluginProcessClient {
   }) => void
 
   private proc?: ChildProcessWithoutNullStreams
-  private nextId = 1
-  private pending = new Map<number, PendingRpc>()
+  private readonly pending = new PendingRpcTracker<unknown>()
   private closed = false
   private exited = false
-  private stderrBuf = ''
+  private readonly stderr = new StderrTailBuffer()
 
   // L1 controlled NDJSON Buffer framer + bounded queue
   private lineChunks: Buffer[] = []
@@ -131,7 +102,7 @@ export class PluginProcessClient {
   }
 
   get stderrTail(): string {
-    return this.stderrBuf.trim()
+    return this.stderr.trimmed()
   }
 
   get stats(): {
@@ -162,17 +133,14 @@ export class PluginProcessClient {
 
     proc.stdout.on('data', (chunk: Buffer) => this.handleStdoutChunk(chunk))
     proc.stderr.on('data', (chunk: Buffer) => {
-      if (chunk.length === 0) return
-      const next = this.stderrBuf + chunk.toString('utf8')
-      this.stderrBuf =
-        next.length > MAX_STDERR_BYTES ? next.slice(next.length - MAX_STDERR_BYTES) : next
+      this.stderr.append(chunk)
     })
     proc.stdin.on('error', () => {
       // Ignore EPIPE when child exits during shutdown or write.
     })
     proc.on('error', (err) => {
-      this.stderrBuf = `${this.stderrBuf}\nspawn error: ${err.message}`.slice(-MAX_STDERR_BYTES)
-      this.failAllPending(err)
+      this.stderr.append(`\nspawn error: ${err.message}`)
+      this.pending.failAll(err)
       if (!this.exited) {
         this.exited = true
         if (!this.closed) this.onExit?.({ code: null, signal: null, stderr: this.stderrTail })
@@ -181,7 +149,7 @@ export class PluginProcessClient {
     proc.on('exit', (code, signal) => {
       this.exited = true
       const detail = this.stderrTail ? ` (${this.stderrTail.slice(-200)})` : ''
-      this.failAllPending(
+      this.pending.failAll(
         new Error(
           `plugin "${this.integrationId}" exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${detail}`,
         ),
@@ -203,28 +171,20 @@ export class PluginProcessClient {
         transient: true,
       })
     }
-    const id = this.nextId++
+    const id = this.pending.nextId()
     const frame = `${JSON.stringify({ jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) })}\n`
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(
-          Object.assign(
-            new Error(`plugin "${this.integrationId}" ${method} timed out after ${timeoutMs}ms`),
-            { status: 504, transient: true },
-          ),
-        )
-      }, timeoutMs)
-      timer.unref()
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer })
-      try {
-        this.proc!.stdin.write(frame, 'utf8')
-      } catch (err) {
-        clearTimeout(timer)
-        this.pending.delete(id)
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
-    })
+    const promise = this.pending.register(id, timeoutMs, () =>
+      Object.assign(
+        new Error(`plugin "${this.integrationId}" ${method} timed out after ${timeoutMs}ms`),
+        { status: 504, transient: true },
+      ),
+    )
+    try {
+      this.proc.stdin.write(frame, 'utf8')
+    } catch (err) {
+      this.pending.reject(id, err instanceof Error ? err : new Error(String(err)))
+    }
+    return promise as Promise<T>
   }
 
   notify(method: string, params?: Record<string, unknown>): boolean {
@@ -246,7 +206,7 @@ export class PluginProcessClient {
       this.pendingLines = []
       this.lineChunks = []
       this.lineBytes = 0
-      this.failAllPending(new Error(`plugin "${this.integrationId}" closed`))
+      this.pending.failAll(new Error(`plugin "${this.integrationId}" closed`))
       return
     }
 
@@ -261,54 +221,11 @@ export class PluginProcessClient {
     this.pendingLines = []
     this.lineChunks = []
     this.lineBytes = 0
-    this.failAllPending(new Error(`plugin "${this.integrationId}" closed`))
+    this.pending.failAll(new Error(`plugin "${this.integrationId}" closed`))
 
-    try {
-      proc.stdin.end()
-    } catch {
-      // Ignore already-closed stdin.
-    }
-
-    await new Promise<void>((resolve) => {
-      if (this.exited) {
-        resolve()
-        return
-      }
-      let settled = false
-      let sigkillTimer: NodeJS.Timeout | undefined
-      const finish = () => {
-        if (settled) return
-        settled = true
-        clearTimeout(sigtermTimer)
-        if (sigkillTimer) clearTimeout(sigkillTimer)
-        proc.off('exit', finish)
-        resolve()
-      }
-      proc.once('exit', finish)
-      const sigtermTimer = setTimeout(() => {
-        if (this.exited) {
-          finish()
-          return
-        }
-        try {
-          proc.kill('SIGTERM')
-        } catch {
-          finish()
-          return
-        }
-        sigkillTimer = setTimeout(() => {
-          if (!this.exited) {
-            try {
-              proc.kill('SIGKILL')
-            } catch {
-              // Ignore already gone.
-            }
-          }
-          finish()
-        }, DEFAULT_SIGKILL_DELAY_MS)
-        sigkillTimer.unref()
-      }, this.gracefulStopMs)
-      sigtermTimer.unref()
+    await terminateChildProcess(proc, {
+      gracefulStopMs: this.gracefulStopMs,
+      sigkillDelayMs: DEFAULT_SIGKILL_DELAY_MS,
     })
   }
 
@@ -423,10 +340,7 @@ export class PluginProcessClient {
     if (hasId && !hasMethod) {
       const rpc = msg as unknown as JsonRpcResponse
       const numId = typeof rpc.id === 'number' ? rpc.id : Number(rpc.id)
-      const pending = this.pending.get(numId)
-      if (!pending) return
-      this.pending.delete(numId)
-      clearTimeout(pending.timer)
+      if (!this.pending.has(numId)) return
       if (rpc.error) {
         const status =
           typeof rpc.error.data?.status === 'number' ? rpc.error.data.status : undefined
@@ -439,9 +353,9 @@ export class PluginProcessClient {
           ...(status !== undefined ? { status } : {}),
           transient: retryable,
         })
-        pending.reject(err)
+        this.pending.reject(numId, err)
       } else {
-        pending.resolve(rpc.result)
+        this.pending.resolve(numId, rpc.result)
       }
       return
     }
@@ -452,13 +366,5 @@ export class PluginProcessClient {
     }
 
     this.onProtocolError?.('invalid_rpc_frame')
-  }
-
-  private failAllPending(err: Error): void {
-    for (const [id, p] of this.pending.entries()) {
-      clearTimeout(p.timer)
-      p.reject(err)
-      this.pending.delete(id)
-    }
   }
 }
