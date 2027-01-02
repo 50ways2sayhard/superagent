@@ -132,6 +132,76 @@ void main() {
         }
       },
     );
+    test('systemCjk desktop theme destructive aligns with dangerText and meets >= 4.5:1 contrast', () {
+      final themes =
+          <({String name, AppThemeData theme, AppVisualTokens tokens})>[
+            (
+              name: 'light',
+              theme: systemCjkLightDesktopTheme,
+              tokens: AppVisualTokens.light,
+            ),
+            (
+              name: 'dark',
+              theme: systemCjkDarkDesktopTheme,
+              tokens: AppVisualTokens.dark,
+            ),
+          ];
+
+      for (final entry in themes) {
+        final colors = entry.theme.colors;
+        final t = entry.tokens;
+
+        expect(
+          colors.destructive,
+          t.dangerText,
+          reason:
+              '[${entry.name}] theme.colors.destructive must match '
+              'AppVisualTokens.${entry.name}.dangerText',
+        );
+
+        final surfaces = <(String, Color)>[
+          ('canvas', t.canvas),
+          ('card', t.card),
+          ('panel', t.panel),
+          ('userBubble', t.userBubble),
+          ('softCard', t.softCard),
+          ('hover', t.hover),
+          ('active', t.active),
+          (
+            'dangerSurface on canvas',
+            Color.alphaBlend(t.dangerSurface, t.canvas),
+          ),
+          (
+            'dangerSurface on softCard',
+            Color.alphaBlend(t.dangerSurface, t.softCard),
+          ),
+        ];
+
+        for (final (surfaceName, surface) in surfaces) {
+          final ratio = _contrastRatio(colors.destructive, surface);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(4.5),
+            reason:
+                '[${entry.name}] theme.colors.destructive on $surfaceName: '
+                '${ratio.toStringAsFixed(2)}:1 < 4.5:1',
+          );
+        }
+
+        final fgRatio = _contrastRatio(
+          colors.destructiveForeground,
+          colors.destructive,
+        );
+        expect(
+          fgRatio,
+          greaterThanOrEqualTo(4.5),
+          reason:
+              '[${entry.name}] theme.colors.destructiveForeground on '
+              'theme.colors.destructive: '
+              '${fgRatio.toStringAsFixed(2)}:1 < 4.5:1',
+        );
+      }
+    });
   });
 
   group('WCAG 2.2 AA contrast — statusToneColors & StatusBadge', () {
