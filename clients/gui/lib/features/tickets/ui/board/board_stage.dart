@@ -12,6 +12,7 @@ import '../../../../core/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/utils/external_url.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/search/structured_search_query.dart';
@@ -3394,8 +3395,8 @@ class _BoardPrRefActions extends StatelessWidget {
   String get _entityLabel => prRef.isPr ? 'PR' : 'Issue';
 
   Future<void> _openInBrowser(BuildContext context) async {
-    final uri = Uri.tryParse(url.trim());
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final uri = parseAllowedExternalUri(url);
+    if (uri != null) {
       try {
         final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
         if (ok) return;

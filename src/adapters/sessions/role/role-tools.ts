@@ -302,7 +302,7 @@ export function roleExtension(
         {
           type: 'text',
           text: JSON.stringify(
-            engine.report(ticketId, getRole().name, {
+            await engine.report(ticketId, getRole().name, {
               status: args.status,
               ...(args.summary !== undefined ? { summary: args.summary } : {}),
               ...(args.pr !== undefined ? { pr: args.pr } : {}),

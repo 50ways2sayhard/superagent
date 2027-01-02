@@ -43,6 +43,7 @@ import '../../../../core/widgets/app_dialog.dart';
 /// menu when no tabs are open.
 class RightDockPane extends StatelessWidget {
   final WindowSizeClass sizeClass;
+  final bool isDockVisible;
   final void Function(String path, {String? projectName})? onInsertFileMention;
   final void Function(
     String selectedText, {
@@ -56,6 +57,7 @@ class RightDockPane extends StatelessWidget {
   const RightDockPane({
     super.key,
     required this.sizeClass,
+    this.isDockVisible = true,
     this.onInsertFileMention,
     this.onQuoteFromFile,
     this.onSendReviewBatch,
@@ -267,6 +269,9 @@ class RightDockPane extends StatelessWidget {
                                 builder: (ctx, font) => PreviewTab(
                                   key: ValueKey('preview-${tab.id}'),
                                   tabId: tab.id,
+                                  isActive:
+                                      isDockVisible &&
+                                      tab.id == dock.activeTabId,
                                   rootPath: tab.rootPath,
                                   projectName: tab.projectName,
                                   initialUrl: tab.previewUrl,
