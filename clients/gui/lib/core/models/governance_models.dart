@@ -415,23 +415,35 @@ class ModelCatalogEntryView extends Equatable {
   final String id;
   final String? name;
   final int? contextWindow;
+  final List<String>? effortLevels;
 
   const ModelCatalogEntryView({
     required this.id,
     this.name,
     this.contextWindow,
+    this.effortLevels,
   });
 
   factory ModelCatalogEntryView.fromJson(Map<String, dynamic> json) {
+    final rawEfforts = json['effortLevels'];
+    final effortLevels = rawEfforts is List
+        ? rawEfforts
+              .map((e) => e?.toString().trim().toLowerCase() ?? '')
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : null;
     return ModelCatalogEntryView(
       id: (json['id'] as String? ?? '').trim(),
       name: (json['name'] as String?)?.trim(),
       contextWindow: (json['contextWindow'] as num?)?.toInt(),
+      effortLevels: effortLevels != null && effortLevels.isNotEmpty
+          ? effortLevels
+          : null,
     );
   }
 
   @override
-  List<Object?> get props => [id, name, contextWindow];
+  List<Object?> get props => [id, name, contextWindow, effortLevels];
 }
 
 class ModelCatalogProviderView extends Equatable {
@@ -480,6 +492,35 @@ class ModelCatalogView extends Equatable {
       }
     }
     return const [];
+  }
+
+  List<String>? effortLevelsFor(String? providerId, String? modelId) {
+    final id = modelId?.trim() ?? '';
+    if (id.isEmpty) return null;
+    final prov = providerId?.trim() ?? '';
+    if (prov.isNotEmpty) {
+      for (final p in providers) {
+        if (p.id == prov) {
+          for (final m in p.models) {
+            if (m.id == id &&
+                m.effortLevels != null &&
+                m.effortLevels!.isNotEmpty) {
+              return m.effortLevels;
+            }
+          }
+        }
+      }
+    }
+    for (final p in providers) {
+      for (final m in p.models) {
+        if (m.id == id &&
+            m.effortLevels != null &&
+            m.effortLevels!.isNotEmpty) {
+          return m.effortLevels;
+        }
+      }
+    }
+    return null;
   }
 
   List<String> localGatewayModelIds() {

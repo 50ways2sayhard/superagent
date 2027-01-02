@@ -38,6 +38,7 @@ import '../../../../core/models/failed_composer_draft.dart';
 import '../../../conversation/ui/telegram_widgets.dart';
 import 'composer_mentions.dart';
 import 'composer_routing_bar.dart';
+import 'composer_session_controls.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
@@ -66,6 +67,17 @@ class WorkbenchComposerController extends ChangeNotifier {
   final Map<String, int> _historyIndexBySession = {};
   final Map<String, String> _stashedDraftBySession = {};
   final Map<String, bool> _historySelectionUntouchedBySession = {};
+  final Map<String, SessionPermissionOption> _permissionBySession = {};
+  final Map<String, String?> _effortBySession = {};
+  final Set<String> _permissionTouchedBySession = {};
+  final Set<String> _effortTouchedBySession = {};
+  final Map<String, String?> _replyOverrideTicketIdBySession = {};
+  final Map<String, SessionPermissionOption?> _stashedPermissionBySession = {};
+  final Map<String, String?> _stashedEffortBySession = {};
+  final Map<String, bool> _stashedPermissionTouchedBySession = {};
+  final Map<String, bool> _stashedEffortTouchedBySession = {};
+  SessionOverridePayload _lastSubmissionOverrides =
+      SessionOverridePayload.empty;
   String _currentSessionId = 'router';
   List<ImageAttachmentView> _stagedImages = <ImageAttachmentView>[];
   ComposerReplyTarget? _replyTarget;
@@ -135,6 +147,152 @@ class WorkbenchComposerController extends ChangeNotifier {
       sessionId == _currentSessionId
       ? _replyTarget
       : _replyTargetsBySession[sessionId];
+
+  SessionPermissionOption get permissionOption =>
+      _permissionBySession[_currentSessionId] ??
+      SessionPermissionOption.profileDefault;
+
+  String? get effort => _effortBySession[_currentSessionId];
+
+  SessionPermissionOption permissionOptionFor(String sessionId) =>
+      _permissionBySession[sessionId] ?? SessionPermissionOption.profileDefault;
+
+  String? effortFor(String sessionId) => _effortBySession[sessionId];
+
+  SessionOverridePayload get lastSubmissionOverrides =>
+      _lastSubmissionOverrides;
+
+  bool isPermissionTouched({String? sessionId}) =>
+      _permissionTouchedBySession.contains(sessionId ?? _currentSessionId);
+
+  bool isEffortTouched({String? sessionId}) =>
+      _effortTouchedBySession.contains(sessionId ?? _currentSessionId);
+
+  void setLastSubmissionOverrides(SessionOverridePayload payload) {
+    _lastSubmissionOverrides = payload;
+  }
+
+  void setPermissionOption(
+    SessionPermissionOption option, {
+    String? sessionId,
+    bool notify = true,
+  }) {
+    final slot = sessionId ?? _currentSessionId;
+    _permissionTouchedBySession.add(slot);
+    if (option == SessionPermissionOption.profileDefault) {
+      _permissionBySession.remove(slot);
+    } else {
+      _permissionBySession[slot] = option;
+    }
+    if (notify) notifyListeners();
+  }
+
+  void setEffort(String? effort, {String? sessionId, bool notify = true}) {
+    final slot = sessionId ?? _currentSessionId;
+    _effortTouchedBySession.add(slot);
+    final trimmed = effort?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      _effortBySession.remove(slot);
+    } else {
+      _effortBySession[slot] = trimmed;
+    }
+    if (notify) notifyListeners();
+  }
+
+  /// Initializes a ticket session's controls from [ticket]'s persisted
+  /// overrides for whichever control the user has not yet edited in [sessionId].
+  void syncSessionOverridesFromTicket(
+    String sessionId,
+    TicketSummary ticket, {
+    bool notify = false,
+  }) {
+    var changed = false;
+    if (!_permissionTouchedBySession.contains(sessionId)) {
+      final nextPerm = permissionOptionFromTicket(ticket);
+      final prevPerm =
+          _permissionBySession[sessionId] ??
+          SessionPermissionOption.profileDefault;
+      if (prevPerm != nextPerm) {
+        if (nextPerm == SessionPermissionOption.profileDefault) {
+          _permissionBySession.remove(sessionId);
+        } else {
+          _permissionBySession[sessionId] = nextPerm;
+        }
+        changed = true;
+      }
+    }
+    if (!_effortTouchedBySession.contains(sessionId)) {
+      final nextEffort = ticket.effort?.trim();
+      final normalizedEffort = (nextEffort == null || nextEffort.isEmpty)
+          ? null
+          : nextEffort;
+      if (_effortBySession[sessionId] != normalizedEffort) {
+        if (normalizedEffort == null) {
+          _effortBySession.remove(sessionId);
+        } else {
+          _effortBySession[sessionId] = normalizedEffort;
+        }
+        changed = true;
+      }
+    }
+    if (changed && notify) notifyListeners();
+  }
+
+  /// Synchronizes the current session's controls when switching between a
+  /// new-ticket draft and a main-session reply target ticket.
+  void syncReplyTargetTicket(
+    TicketSummary? ticket, {
+    String? sessionId,
+    bool notify = false,
+  }) {
+    final slot = sessionId ?? _currentSessionId;
+    final prevTicketId = _replyOverrideTicketIdBySession[slot];
+    final nextTicketId = ticket?.id;
+    if (prevTicketId != nextTicketId) {
+      if (prevTicketId == null && nextTicketId != null) {
+        // Entering ticket reply mode: stash the draft slot's own overrides.
+        _stashedPermissionBySession[slot] = _permissionBySession[slot];
+        _stashedEffortBySession[slot] = _effortBySession[slot];
+        _stashedPermissionTouchedBySession[slot] = _permissionTouchedBySession
+            .contains(slot);
+        _stashedEffortTouchedBySession[slot] = _effortTouchedBySession.contains(
+          slot,
+        );
+      }
+      _replyOverrideTicketIdBySession[slot] = nextTicketId;
+      _permissionTouchedBySession.remove(slot);
+      _effortTouchedBySession.remove(slot);
+      if (ticket != null) {
+        syncSessionOverridesFromTicket(slot, ticket, notify: notify);
+      } else {
+        // Leaving ticket reply mode: restore the draft slot's own overrides.
+        final stashedPerm = _stashedPermissionBySession.remove(slot);
+        final stashedEffort = _stashedEffortBySession.remove(slot);
+        final stashedPermTouched =
+            _stashedPermissionTouchedBySession.remove(slot) ?? false;
+        final stashedEffortTouched =
+            _stashedEffortTouchedBySession.remove(slot) ?? false;
+        if (stashedPerm == null ||
+            stashedPerm == SessionPermissionOption.profileDefault) {
+          _permissionBySession.remove(slot);
+        } else {
+          _permissionBySession[slot] = stashedPerm;
+        }
+        if (stashedEffort == null || stashedEffort.isEmpty) {
+          _effortBySession.remove(slot);
+        } else {
+          _effortBySession[slot] = stashedEffort;
+        }
+        if (stashedPermTouched) _permissionTouchedBySession.add(slot);
+        if (stashedEffortTouched) _effortTouchedBySession.add(slot);
+        if (notify) notifyListeners();
+      }
+      return;
+    }
+    if (ticket != null) {
+      syncSessionOverridesFromTicket(slot, ticket, notify: notify);
+    }
+  }
 
   /// Switches the active session slot, saving the outgoing staged images and
   /// reply target and activating the per-session [TextEditingController] for
@@ -938,6 +1096,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     super.initState();
     _maybeRestoreFailedDraft();
     _syncTextControllerListener();
+    _syncActiveReplyTicketOverrides();
     widget.controller.addListener(_onControllerChanged);
     _composerFocus.addListener(_onFocusChanged);
     _composerFocus.onKeyEvent = _handleComposerKeyEvent;
@@ -1009,6 +1168,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         widget.controller.currentSessionId != _pasteListenerSessionId) {
       _attachPasteListener();
     }
+    _syncActiveReplyTicketOverrides();
     _maybeRestoreFailedDraft();
     final currentFailedNonce = _effectiveFailedDraftNonce;
     final oldSending =
@@ -1050,6 +1210,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final resetPrefill = widget.controller.consumePrefillReset();
     final needsFocus = widget.controller.consumeFocusRequest();
     _syncTextControllerListener();
+    _syncActiveReplyTicketOverrides();
     if (widget.controller.currentSessionId != _pasteListenerSessionId) {
       _attachPasteListener();
     }
@@ -1781,10 +1942,32 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.keyV &&
-        (HardwareKeyboard.instance.isMetaPressed ||
-            HardwareKeyboard.instance.isControlPressed)) {
+    final isPrimaryMod =
+        HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed;
+    if (key == LogicalKeyboardKey.keyV && isPrimaryMod) {
       return _handlePasteKey(isRepeat: isRepeat);
+    }
+    if (!isRepeat &&
+        isPrimaryMod &&
+        HardwareKeyboard.instance.isShiftPressed &&
+        _showSessionControls &&
+        !_isSending) {
+      if (key == LogicalKeyboardKey.keyM) {
+        final resolved = _resolveSessionControls();
+        final next = cycleSessionPermissionOption(
+          widget.controller.permissionOption,
+          resolved,
+        );
+        widget.controller.setPermissionOption(next);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyE) {
+        final resolved = _resolveSessionControls();
+        final next = cycleSessionEffort(widget.controller.effort, resolved);
+        widget.controller.setEffort(next);
+        return KeyEventResult.handled;
+      }
     }
     final candidates = _visibleMentionCandidates(widget.conn);
     final showEmptySlash = _shouldShowEmptySlashPopup(candidates);
@@ -1887,6 +2070,42 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _isRunningSlashActionForCurrentSession ||
       widget.sendingOverride ||
       (!widget.ignoreSessionSending && widget.session.sending);
+
+  bool get _showSessionControls =>
+      !(widget.destinationNote?.contains('计划频道') ?? false);
+
+  TicketSummary? _activeSessionTicket() {
+    if (widget.onSubmitOverride != null) {
+      return _showSessionControls ? widget.detail.ticket : null;
+    }
+    final target = widget.controller.replyTarget;
+    if (target != null && !target.isFork && target.ticketId != null) {
+      return widget.board.byId(target.ticketId);
+    }
+    return null;
+  }
+
+  void _syncActiveReplyTicketOverrides() {
+    if (widget.onSubmitOverride != null) return;
+    widget.controller.syncReplyTargetTicket(
+      _activeSessionTicket(),
+      notify: false,
+    );
+  }
+
+  ResolvedSessionControls _resolveSessionControls() {
+    return resolveSessionControls(
+      profiles: widget.gov.profiles,
+      roles: widget.gov.roles,
+      projects: widget.gov.projects,
+      defaultRole: widget.gov.defaultRole,
+      activeProjectScope: widget.board.selectedProjectScope,
+      draftText: _textController.text,
+      openTicket: _activeSessionTicket(),
+      modelCatalog: widget.gov.modelCatalog,
+      isAdmin: widget.conn.user?.admin == true,
+    );
+  }
 
   T? _tryRead<T>() {
     try {
@@ -2692,6 +2911,17 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _lastSentImages = images.isNotEmpty ? images : null;
     _lastSentDispatchText = dispatchText;
     _lastSentRawDraftText = historyText;
+    final overrides = _showSessionControls
+        ? resolveSessionOverridePayload(
+            selectedPermission: widget.controller.permissionOption,
+            selectedEffort: widget.controller.effort,
+            resolved: _resolveSessionControls(),
+            openTicket: _activeSessionTicket(),
+            permissionTouched: widget.controller.isPermissionTouched(),
+            effortTouched: widget.controller.isEffortTouched(),
+          )
+        : SessionOverridePayload.empty;
+    widget.controller.setLastSubmissionOverrides(overrides);
     final override = widget.onSubmitOverride;
     if (override != null) {
       final handled = override(
@@ -2732,6 +2962,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             replyToId: target.conversationId,
             fork: false,
             images: images,
+            permissionMode: overrides.permissionMode,
+            sandboxPolicy: overrides.sandboxPolicy,
+            effort: overrides.effort,
           ),
         );
       } else if (!target.isFork && target.ticketId != null) {
@@ -2744,6 +2977,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             replyToId: target.conversationId,
             to: 'main',
             images: images,
+            permissionMode: overrides.permissionMode,
+            sandboxPolicy: overrides.sandboxPolicy,
+            effort: overrides.effort,
+            clearPermissionMode: overrides.clearPermissionMode,
+            clearSandboxPolicy: overrides.clearSandboxPolicy,
+            clearEffort: overrides.clearEffort,
           ),
         );
       } else {
@@ -2755,6 +2994,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             replyToId: target.conversationId,
             fork: true,
             images: images,
+            permissionMode: overrides.permissionMode,
+            sandboxPolicy: overrides.sandboxPolicy,
+            effort: overrides.effort,
           ),
         );
       }
@@ -2766,6 +3008,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           draftText: historyText,
           scope: board.selectedProjectScope,
           images: images,
+          permissionMode: overrides.permissionMode,
+          sandboxPolicy: overrides.sandboxPolicy,
+          effort: overrides.effort,
         ),
       );
     }
@@ -3359,6 +3604,31 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                             .selectedProjectScope,
                                                         onSelectRole:
                                                             _applySelectedRole,
+                                                      ),
+                                                    ],
+                                                    if (_showSessionControls) ...[
+                                                      const SizedBox(width: 4),
+                                                      ComposerSessionControls(
+                                                        resolved:
+                                                            _resolveSessionControls(),
+                                                        selectedPermission: widget
+                                                            .controller
+                                                            .permissionOption,
+                                                        selectedEffort: widget
+                                                            .controller
+                                                            .effort,
+                                                        disabled: sending,
+                                                        onSelectPermission:
+                                                            (opt) => widget
+                                                                .controller
+                                                                .setPermissionOption(
+                                                                  opt,
+                                                                ),
+                                                        onSelectEffort: (eff) =>
+                                                            widget.controller
+                                                                .setEffort(eff),
+                                                        onOverlayOpened: widget
+                                                            .onOverlayOpened,
                                                       ),
                                                     ],
                                                   ],

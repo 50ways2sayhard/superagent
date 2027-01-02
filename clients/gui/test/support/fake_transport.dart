@@ -700,9 +700,21 @@ class FakeTransport implements SuperAgentTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     lastInstructImages = images;
     calls.add('instruct:$text${scope != null ? "@$scope" : ""}');
+    if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('instruct-permission:$permissionMode');
+    }
+    if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('instruct-sandbox:$sandboxPolicy');
+    }
+    if (effort != null && effort.isNotEmpty) {
+      calls.add('instruct-effort:$effort');
+    }
     if (to != null && to.trim().isNotEmpty) {
       calls.add('instruct-to:${to.trim()}');
     }
@@ -2306,8 +2318,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reply:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reply-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reply-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reply-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reply-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reply-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reply-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reply-images:${images.length}');
     }
@@ -2370,8 +2403,29 @@ class FakeTransport implements SuperAgentTransport {
     int? replyToId,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
+    bool clearPermissionMode = false,
+    bool clearSandboxPolicy = false,
+    bool clearEffort = false,
   }) async {
     calls.add('reopen:$ticketId:$text');
+    if (clearPermissionMode) {
+      calls.add('reopen-permission:clear');
+    } else if (permissionMode != null && permissionMode.isNotEmpty) {
+      calls.add('reopen-permission:$permissionMode');
+    }
+    if (clearSandboxPolicy) {
+      calls.add('reopen-sandbox:clear');
+    } else if (sandboxPolicy != null && sandboxPolicy.isNotEmpty) {
+      calls.add('reopen-sandbox:$sandboxPolicy');
+    }
+    if (clearEffort) {
+      calls.add('reopen-effort:clear');
+    } else if (effort != null && effort.isNotEmpty) {
+      calls.add('reopen-effort:$effort');
+    }
     if (images != null && images.isNotEmpty) {
       calls.add('reopen-images:${images.length}');
     }

@@ -107,6 +107,9 @@ final class MainSessionAskSubmitted extends MainSessionEvent {
   final int? replyToId;
   final bool fork;
   final List<ImageAttachmentView> images;
+  final String? permissionMode;
+  final String? sandboxPolicy;
+  final String? effort;
 
   const MainSessionAskSubmitted({
     required this.text,
@@ -116,6 +119,9 @@ final class MainSessionAskSubmitted extends MainSessionEvent {
     this.replyToId,
     this.fork = false,
     this.images = const [],
+    this.permissionMode,
+    this.sandboxPolicy,
+    this.effort,
   });
 
   @override
@@ -127,6 +133,9 @@ final class MainSessionAskSubmitted extends MainSessionEvent {
     replyToId,
     fork,
     images,
+    permissionMode,
+    sandboxPolicy,
+    effort,
   ];
 }
 
@@ -140,6 +149,12 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
   final int? replyToId;
   final String? to;
   final List<ImageAttachmentView> images;
+  final String? permissionMode;
+  final String? sandboxPolicy;
+  final String? effort;
+  final bool clearPermissionMode;
+  final bool clearSandboxPolicy;
+  final bool clearEffort;
 
   const MainSessionReplySubmitted({
     required this.ticketId,
@@ -150,6 +165,12 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
     this.replyToId,
     this.to,
     this.images = const [],
+    this.permissionMode,
+    this.sandboxPolicy,
+    this.effort,
+    this.clearPermissionMode = false,
+    this.clearSandboxPolicy = false,
+    this.clearEffort = false,
   });
 
   @override
@@ -162,6 +183,12 @@ final class MainSessionReplySubmitted extends MainSessionEvent {
     replyToId,
     to,
     images,
+    permissionMode,
+    sandboxPolicy,
+    effort,
+    clearPermissionMode,
+    clearSandboxPolicy,
+    clearEffort,
   ];
 }
 
@@ -988,6 +1015,9 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
         replyToId: event.replyToId,
         fork: event.fork,
         images: event.images.isNotEmpty ? event.images : null,
+        permissionMode: event.permissionMode,
+        sandboxPolicy: event.sandboxPolicy,
+        effort: event.effort,
       );
       if (isClosed || epoch != _sessionEpoch) return;
       if (asked.fileWarnings.isNotEmpty) {
@@ -1143,6 +1173,12 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
               replyToId: event.replyToId,
               to: event.to,
               images: images,
+              permissionMode: event.permissionMode,
+              sandboxPolicy: event.sandboxPolicy,
+              effort: event.effort,
+              clearPermissionMode: event.clearPermissionMode,
+              clearSandboxPolicy: event.clearSandboxPolicy,
+              clearEffort: event.clearEffort,
             )
           : await ticketRepo.reply(
               ticketId: event.ticketId,
@@ -1151,6 +1187,12 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
               replyToId: event.replyToId,
               to: event.to,
               images: images,
+              permissionMode: event.permissionMode,
+              sandboxPolicy: event.sandboxPolicy,
+              effort: event.effort,
+              clearPermissionMode: event.clearPermissionMode,
+              clearSandboxPolicy: event.clearSandboxPolicy,
+              clearEffort: event.clearEffort,
             );
       if (isClosed || epoch != _sessionEpoch) return;
       if (res.fileWarnings.isNotEmpty) {

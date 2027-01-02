@@ -4468,6 +4468,9 @@ export function openHub(opts: HubOptions): Hub {
       opts.dbPath === ':memory:' ? undefined : join(dirname(opts.dbPath), 'attachments'),
     roles: c.roles,
     defaultRole: settings.defaultRole,
+    get review() {
+      return c.settings.review
+    },
     projects: c.projects,
     get profiles() {
       return c.executor.profiles ?? []

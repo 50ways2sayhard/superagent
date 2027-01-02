@@ -1,12 +1,21 @@
 // Assignments (§7.2): creation, launch through the Executor, follow-ups, retries (§12), and
 // restart reconciliation (§12 L4). Also the Runner → Hub event sink.
 import {
+  effectiveClaudePermissionCeiling,
+  effectiveCodexSandboxCeiling,
+  isPermissionModeWithinCeiling,
+  isReadOnlyOverride,
+  isReadOnlyTicket,
+  isSandboxPolicyWithinCeiling,
   isSecretDataClass,
+  type ClaudePermissionMode,
+  type CodexSandboxPolicy,
   type ContextItem,
   type DebugMcpConfig,
   type ExecutorEvents,
   type Outcome,
   type RunSummary,
+  type ThinkingLevel,
 } from '../../protocol/assignment.ts'
 import { appendConversation, buildTaskCard, planConversationScope } from '../store/conversation.ts'
 import { fileContextItems } from '../shared/files.ts'
@@ -428,7 +437,12 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
           : cleanWorkspace
       })()
     : undefined
-  const isReadOnly = a.role === 'review' || p?.mode === 'plan'
+  const isReadOnly = isReadOnlyTicket({
+    assignmentRole: a.role,
+    capability,
+    placement: p ?? undefined,
+    review: c.settings.review,
+  })
   const dataClass = p?.dataClass ?? c.settings.placement.dataClasses.levels[0]
   const redactVerbose = isSecretDataClass(dataClass)
   const workerMemories = buildWorkerMemoryContext(
@@ -459,10 +473,51 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     : (a.sessionRef ?? undefined)
   const debugMcp = resolveTicketDebugMcp(c, a.ticketId, roleCfg?.debugTools === true)
   const externalMcps = resolveTicketExternalMcps(c, a.ticketId, roleCfg?.mcpServers)
+  let effectivePermissionMode: ClaudePermissionMode | undefined = isReadOnly
+    ? undefined
+    : p?.permissionMode
+  let effectiveSandboxPolicy: CodexSandboxPolicy | undefined = isReadOnly
+    ? undefined
+    : p?.sandboxPolicy
+  const effectiveEffort: ThinkingLevel | undefined = p?.effort
+  if (chosenProfileInfo) {
+    if (effectivePermissionMode && chosenProfileInfo.agent === 'claude_code') {
+      const ceiling = effectiveClaudePermissionCeiling(chosenProfileInfo)
+      if (!isPermissionModeWithinCeiling(effectivePermissionMode, ceiling)) {
+        effectivePermissionMode = ceiling
+      }
+    }
+    if (effectiveSandboxPolicy && chosenProfileInfo.agent === 'codex') {
+      const ceiling = effectiveCodexSandboxCeiling(chosenProfileInfo)
+      if (!isSandboxPolicyWithinCeiling(effectiveSandboxPolicy, ceiling)) {
+        effectiveSandboxPolicy = ceiling
+      }
+    }
+  }
+  const specReadOnly =
+    isReadOnly ||
+    isReadOnlyOverride({
+      permissionMode: effectivePermissionMode,
+      sandboxPolicy: effectiveSandboxPolicy,
+    })
   tx(c.db, () => {
     deleteState(c.db, `${WORKER_SLOT_WAIT_PREFIX}${a.id}`)
     if (profileOverride) {
       deleteState(c.db, `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`)
+    }
+    // Persist clamped/sanitized overrides back to TicketPlacement on work assignments so
+    // TicketView and subsequent turns reflect the actual enforced values.
+    if (
+      a.role !== 'review' &&
+      p &&
+      (effectivePermissionMode !== p.permissionMode || effectiveSandboxPolicy !== p.sandboxPolicy)
+    ) {
+      const nextPlacement = { ...p }
+      if (effectivePermissionMode) nextPlacement.permissionMode = effectivePermissionMode
+      else delete nextPlacement.permissionMode
+      if (effectiveSandboxPolicy) nextPlacement.sandboxPolicy = effectiveSandboxPolicy
+      else delete nextPlacement.sandboxPolicy
+      updateTicketPlacement(c.db, a.ticketId, nextPlacement)
     }
     setStateJson(c.db, `${WORKER_SLOT_PREFIX}${a.id}`, {
       assignmentId: a.id,
@@ -477,6 +532,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       {
         ...(profileId ? { profile: profileId } : {}),
         ...(debugMcp ? { debugMcp: true } : {}),
+        ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
+        ...(effectiveSandboxPolicy ? { sandboxPolicy: effectiveSandboxPolicy } : {}),
+        ...(effectiveEffort ? { effort: effectiveEffort } : {}),
       },
     )
   })
@@ -496,7 +554,10 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     capability,
     ...(roleCfg?.skills?.length ? { localSkillNames: roleCfg.skills } : {}),
     ...(a.role !== 'work' ? { role: a.role } : {}),
-    ...(isReadOnly ? { readOnly: true } : {}),
+    ...(specReadOnly ? { readOnly: true } : {}),
+    ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
+    ...(effectiveSandboxPolicy ? { sandboxPolicy: effectiveSandboxPolicy } : {}),
+    ...(effectiveEffort ? { effort: effectiveEffort } : {}),
     ...(redactVerbose ? { redactVerbose: true } : {}),
     ...(workspace ? { workspace } : {}),
     ...(debugMcp ? { debugMcp } : {}),

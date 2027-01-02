@@ -21,6 +21,7 @@ import {
   fail,
   guiReplyMeta,
   parseOptionalReplyToId,
+  parseSessionOverrideArgs,
   parseTaskScheduleArgs,
   planChannelImages,
   requireNonEmpty,
@@ -206,6 +207,10 @@ export const conversationRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
+      const overrides = parseSessionOverrideArgs(d, user, b, {
+        role: sched.role,
+      })
+      if (!overrides.ok) return fail(overrides.status, overrides.error)
       return submitClientAsk(
         d,
         user,
@@ -220,6 +225,9 @@ export const conversationRoutes: Record<string, RouteDef> = {
           ...(sched.dependsOn?.length ? { dependsOn: sched.dependsOn } : {}),
           ...(sched.startMode ? { startMode: sched.startMode } : {}),
           ...(sched.externalIssue ? { externalIssue: sched.externalIssue } : {}),
+          ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
+          ...(overrides.sandboxPolicy ? { sandboxPolicy: overrides.sandboxPolicy } : {}),
+          ...(overrides.effort ? { effort: overrides.effort } : {}),
         },
         b.files,
         undefined,
@@ -272,6 +280,11 @@ export const conversationRoutes: Record<string, RouteDef> = {
         b.mode === 'plan' || parseSlashCommand(String(b.text ?? ''))?.command === 'plan'
           ? 'plan'
           : undefined
+      const overrides = parseSessionOverrideArgs(d, user, b, {
+        mode: explicitMode,
+        role: sched.role,
+      })
+      if (!overrides.ok) return fail(overrides.status, overrides.error)
       return submitClientAsk(
         d,
         user,
@@ -287,6 +300,9 @@ export const conversationRoutes: Record<string, RouteDef> = {
           ...(sched.dependsOn?.length ? { dependsOn: sched.dependsOn } : {}),
           ...(sched.startMode ? { startMode: sched.startMode } : {}),
           ...(sched.externalIssue ? { externalIssue: sched.externalIssue } : {}),
+          ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
+          ...(overrides.sandboxPolicy ? { sandboxPolicy: overrides.sandboxPolicy } : {}),
+          ...(overrides.effort ? { effort: overrides.effort } : {}),
           ...replyMeta,
           ...(b.fork === true ? { fork: true } : {}),
           ...(targetTo ? { to: targetTo } : {}),

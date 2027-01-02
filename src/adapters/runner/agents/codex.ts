@@ -138,7 +138,10 @@ export class CodexAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
-    const codexEffort = this.effort === 'off' ? 'none' : this.effort
+    // Per-assignment reasoning effort (`-c model_reasoning_effort="<effort>"`) follows the
+    // codex-cli 0.160.1 `exec` / `exec resume` contract (`off` maps to Codex's `none`).
+    const effectiveEffort = ctx.effort ?? this.effort
+    const codexEffort = effectiveEffort === 'off' ? 'none' : effectiveEffort
     const debugMcpArgs = ctx.debugMcp
       ? [
           '-c',
@@ -167,8 +170,9 @@ export class CodexAdapter extends CliAgent {
         externalMcpArgs.push('-c', `mcp_servers.${safeKey}.url=${JSON.stringify(srv.url)}`)
       }
     }
-    const readOnly = isReadOnlyContext(ctx)
-    const effectiveExtraArgs = readOnly ? stripCodexSandboxFlags(this.extraArgs) : this.extraArgs
+    const readOnly = isReadOnlyContext(ctx) || ctx.sandboxPolicy === 'read-only'
+    const effectiveExtraArgs =
+      readOnly || ctx.sandboxPolicy ? stripCodexSandboxFlags(this.extraArgs) : this.extraArgs
     const common = [
       '--json',
       '--skip-git-repo-check',
@@ -180,11 +184,16 @@ export class CodexAdapter extends CliAgent {
     ]
     // Read-only review/plan contexts always get `read-only` regardless of profile sandboxPolicy.
     // Legacy profiles without sandboxPolicy fall back to `danger-full-access`.
-    const sandbox = readOnly ? 'read-only' : (this.sandboxPolicy ?? 'danger-full-access')
+    // New/fork turns use `-s <sandbox>` (verified against codex-cli 0.160.1).
+    const sandbox = readOnly
+      ? 'read-only'
+      : (ctx.sandboxPolicy ?? this.sandboxPolicy ?? 'danger-full-access')
     if (mode === 'new' || mode === 'fork')
       return ['exec', ...common, '-C', ctx.dir, '-s', sandbox, '--', withInstructions(prompt)]
-    // `exec resume` takes neither -C nor -s: the process cwd is the workspace, the sandbox comes
-    // from config (key name not verified against the source).
+    // `exec resume` takes neither -C nor -s: the process cwd is the workspace, and the sandbox
+    // override is passed via `-c sandbox_mode="<sandbox>"` (codex-cli 0.160.1 config override
+    // syntax; live CLI smoke verification for mid-session `sandbox_mode` changes on `exec resume`
+    // awaits a non-sandbox environment with `codex` installed).
     return ['exec', 'resume', ...common, '-c', `sandbox_mode="${sandbox}"`, ref, prompt]
   }
 

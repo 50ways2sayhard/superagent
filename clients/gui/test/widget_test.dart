@@ -13804,6 +13804,9 @@ class _InFlightInstructRaceTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) {
     return instructCompleter.future;
   }
@@ -13879,6 +13882,9 @@ class _HandledDirectFakeTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     return AskResult(
       disposition: 'queued',
@@ -13939,6 +13945,9 @@ class _EvalFailedFakeTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
+    String? permissionMode,
+    String? sandboxPolicy,
+    String? effort,
   }) async {
     return AskResult(
       disposition: 'queued',
