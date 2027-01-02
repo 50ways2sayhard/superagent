@@ -11,6 +11,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/board_shortcut_isolation_scope.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -414,7 +415,19 @@ void main() {
             findsNothing,
           );
 
-          // X toggles first visible ticket when none open
+          // X does nothing when no Kanban ticket card has focus
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+          await tester.pumpAndSettle();
+          expect(env.board.state.selectedTicketIds, isEmpty);
+
+          // Focus T-10 card: X toggles that focused ticket
+          final t10Card = tester.widget<FocusableInteractiveControl>(
+            find.byKey(const Key('shell.board.card.T-10')),
+          );
+          t10Card.focusNode!.requestFocus();
+          await tester.pumpAndSettle();
           await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
           await tester.pumpAndSettle();
           expect(env.board.state.selectedTicketIds, {'T-10'});
@@ -718,6 +731,85 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pumpAndSettle();
         expect(env.board.state.selectedTicketIds, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'X shortcut is scoped to focused Kanban ticket cards (WCAG 2.1.4)',
+      (tester) async {
+        final env = await pumpBoardStage(tester, uiTickets);
+
+        // 1. No focus: bare X must not change selection
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // 2. Focus on a non-card control (view toggle button): bare X must not change selection
+        final listViewBtn = find.byKey(const Key('shell.board.view.list'));
+        expect(listViewBtn, findsOneWidget);
+        final listViewNode = Focus.of(
+          tester.element(
+            find.descendant(of: listViewBtn, matching: find.byType(Text)).first,
+          ),
+        );
+        listViewNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(listViewNode.hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // 3. Focus a specific card (T-11, not the first visible card T-10): X toggles T-11 only
+        final t11Card = tester.widget<FocusableInteractiveControl>(
+          find.byKey(const Key('shell.board.card.T-11')),
+        );
+        t11Card.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(t11Card.focusNode!.hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-11'});
+
+        // Pressing X again on the focused card deselects it
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // 4. Modifier-gated Ctrl+X / Alt+X on a focused card must not toggle selection
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // 5. Focus on a card's selection checkbox also allows X to toggle that card
+        final t12Card = tester.widget<FocusableInteractiveControl>(
+          find.byKey(const Key('shell.board.card.T-12')),
+        );
+        t12Card.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        final t12Checkbox = find.byKey(
+          const Key('shell.board.card.checkbox.T-12'),
+        );
+        expect(t12Checkbox, findsOneWidget);
+        final checkboxNode = Focus.of(
+          tester.element(
+            find
+                .descendant(of: t12Checkbox, matching: find.byType(Container))
+                .first,
+          ),
+        );
+        checkboxNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(checkboxNode.hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-12'});
       },
     );
   });
