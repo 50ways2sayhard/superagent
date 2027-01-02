@@ -18,6 +18,7 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/center/workbench_composer.dart';
 import '../shared/ticket_actions.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../conversation/ui/activity_widgets.dart';
@@ -601,13 +602,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                               ),
                         child: Text(detail.rewinding ? '回退中…' : '回退'),
                       ),
-                      SaButton.custom(
+                      AppIconButton.compact(
                         key: const Key('shell.rightPanel.exportTicket'),
-                        variant: SaButtonVariant.ghost,
-                        size: SaButtonSize.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        leading: const Icon(LucideIcons.download, size: 11),
-                        onPressed: () {
+                        semanticLabel: '导出工单转录',
+                        tooltip: '导出工单转录 (/export)',
+                        onPress: () {
                           final detailBloc = context.read<TicketDetailBloc>();
                           showExportTranscriptDialog(
                             context,
@@ -622,7 +621,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                                 ),
                           );
                         },
-                        child: const Text('导出'),
+                        child: Icon(
+                          LucideIcons.download,
+                          size: 13,
+                          color: context.visualTokens.textSecondary,
+                        ),
                       ),
                       if (!t.phase.isInactive)
                         SaButton.custom(
