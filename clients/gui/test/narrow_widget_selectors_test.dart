@@ -65,7 +65,7 @@ PlanActivityEntry _makePlanActivity(int id, {int planId = 1}) {
   );
 }
 
-Widget _wrapWithForui(Widget child) {
+Widget _wrapWithTheme(Widget child) {
   return MaterialApp(
     theme: ThemeData.light().copyWith(extensions: [AppVisualTokens.light]),
     home: AppTheme(
@@ -448,7 +448,7 @@ void main() {
               BlocProvider<MainSessionBloc>.value(value: mainSession),
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               Row(
                 children: [
                   Expanded(
@@ -887,7 +887,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1198,7 +1198,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1348,7 +1348,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1486,7 +1486,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const SizedBox(
                 width: 600,
                 height: 800,
@@ -1766,7 +1766,7 @@ void main() {
               BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
               BlocProvider<RightDockCubit>.value(value: dockCubit),
             ],
-            child: _wrapWithForui(
+            child: _wrapWithTheme(
               const CenterStagePane(sizeClass: WindowSizeClass.expanded),
             ),
           ),
@@ -2044,7 +2044,7 @@ void main() {
 
         debugResetDeliverablesMemoCounters();
         await tester.pumpWidget(
-          _wrapWithForui(
+          _wrapWithTheme(
             ValueListenableBuilder<int>(
               valueListenable: trigger,
               builder: (_, _, _) => const DeliverablesLibraryView(

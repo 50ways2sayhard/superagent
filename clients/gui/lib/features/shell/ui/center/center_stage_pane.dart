@@ -541,15 +541,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               final roles = context.select(
                                 (GovernanceBloc b) => b.state.roles,
                               );
-                              String? avatarForRole(String roleName) {
-                                final name = roleName.trim();
-                                if (name.isEmpty) return null;
-                                for (final role in roles) {
-                                  if (role.name == name) return role.avatar;
-                                }
-                                return null;
-                              }
-
                               final detailSlice = context.select(
                                 (TicketDetailBloc b) => (
                                   globalDeliverables:
@@ -608,7 +599,11 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                   deliverableSearchError:
                                       detailSlice.deliverableSearchError,
                                 ),
-                                avatarForRole: avatarForRole,
+                                avatarForRole: (roleName) =>
+                                    GovernanceState.lookupAvatarForRole(
+                                      roles,
+                                      roleName,
+                                    ),
                                 searchFocusNode: widget.searchFocusNode,
                               );
                             },
