@@ -18,6 +18,7 @@ import '../../../core/widgets/live_status_region.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../adapter/preview_webview_adapter.dart';
 import '../state/preview_cubit.dart';
+import '../state/preview_session_registry.dart';
 import 'detect_servers_dialog.dart';
 import 'dev_servers_popover.dart';
 import 'server_logs_drawer.dart';
@@ -51,6 +52,27 @@ class PreviewTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final child = _PreviewTabView(
+      isActive: isActive,
+      rootPath: rootPath,
+      projectName: projectName,
+      initialUrl: initialUrl,
+      openSeq: openSeq,
+      monoFontFamily: monoFontFamily,
+      monoFontSize: monoFontSize,
+      onOpenFile: onOpenFile,
+    );
+    final registry = context.read<PreviewSessionRegistry?>();
+    if (registry != null) {
+      final cubit = registry.cubitFor(
+        tabId: tabId,
+        projectName: projectName,
+        rootPath: rootPath,
+        initialUrl: initialUrl,
+        isActive: isActive,
+      );
+      return BlocProvider<PreviewCubit>.value(value: cubit, child: child);
+    }
     return BlocProvider<PreviewCubit>(
       create: (ctx) => PreviewCubit(
         connection: ctx.read<ConnectionBloc>(),
@@ -59,16 +81,7 @@ class PreviewTab extends StatelessWidget {
         initialUrl: initialUrl,
         isActive: isActive,
       ),
-      child: _PreviewTabView(
-        isActive: isActive,
-        rootPath: rootPath,
-        projectName: projectName,
-        initialUrl: initialUrl,
-        openSeq: openSeq,
-        monoFontFamily: monoFontFamily,
-        monoFontSize: monoFontSize,
-        onOpenFile: onOpenFile,
-      ),
+      child: child,
     );
   }
 }
@@ -100,38 +113,95 @@ class _PreviewTabView extends StatefulWidget {
 
 class _PreviewTabViewState extends State<_PreviewTabView> {
   static const double _narrowToolbarBreakpoint = 420;
+  static final Expando<Object> _activeMountToken = Expando<Object>(
+    'previewTabActiveMount',
+  );
+  static final Expando<int> _lastAppliedOpenSeq = Expando<int>(
+    'previewTabAppliedOpenSeq',
+  );
 
   late final TextEditingController _urlController;
   late final ScrollController _horizontalScrollController;
+  final Object _mountToken = Object();
+  PreviewCubit? _cubit;
   PreviewWebViewController? _webViewController;
   bool _controlsOpen = false;
+
+  void _syncWorkspaceOnBind(PreviewCubit cubit) {
+    final lastAppliedOpenSeq = _lastAppliedOpenSeq[cubit];
+    final workspaceChanged =
+        cubit.state.projectName != widget.projectName ||
+        cubit.state.rootPath != widget.rootPath;
+    final openSeqAdvanced =
+        lastAppliedOpenSeq != null && widget.openSeq > lastAppliedOpenSeq;
+    if (workspaceChanged || openSeqAdvanced) {
+      cubit.updateWorkspace(
+        projectName: widget.projectName,
+        rootPath: widget.rootPath,
+        targetUrl: widget.initialUrl,
+      );
+    }
+    _lastAppliedOpenSeq[cubit] = widget.openSeq;
+  }
 
   @override
   void initState() {
     super.initState();
-    _urlController = TextEditingController(text: widget.initialUrl ?? '');
+    final cubit = context.read<PreviewCubit>();
+    _cubit = cubit;
+    _activeMountToken[cubit] = _mountToken;
+    cubit.setTabActive(widget.isActive);
+    _syncWorkspaceOnBind(cubit);
+    final currentUrl = cubit.state.currentUrl;
+    _urlController = TextEditingController(
+      text: currentUrl.isNotEmpty ? currentUrl : (widget.initialUrl ?? ''),
+    );
     _horizontalScrollController = ScrollController();
   }
 
   @override
   void didUpdateWidget(covariant _PreviewTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive != oldWidget.isActive) {
-      context.read<PreviewCubit>().setTabActive(widget.isActive);
-    }
-    if (widget.rootPath != oldWidget.rootPath ||
-        widget.projectName != oldWidget.projectName ||
-        widget.openSeq != oldWidget.openSeq) {
-      context.read<PreviewCubit>().updateWorkspace(
-        projectName: widget.projectName,
-        rootPath: widget.rootPath,
-        targetUrl: widget.initialUrl,
-      );
+    final cubit = context.read<PreviewCubit>();
+    if (!identical(_cubit, cubit)) {
+      final previous = _cubit;
+      if (previous != null &&
+          identical(_activeMountToken[previous], _mountToken)) {
+        previous.setTabActive(false);
+      }
+      _cubit = cubit;
+      _activeMountToken[cubit] = _mountToken;
+      cubit.setTabActive(widget.isActive);
+      _syncWorkspaceOnBind(cubit);
+      final nextUrl = cubit.state.currentUrl.isNotEmpty
+          ? cubit.state.currentUrl
+          : (widget.initialUrl ?? '');
+      if (_urlController.text != nextUrl) {
+        _urlController.text = nextUrl;
+      }
+    } else {
+      if (widget.isActive != oldWidget.isActive) {
+        cubit.setTabActive(widget.isActive);
+      }
+      if (widget.rootPath != oldWidget.rootPath ||
+          widget.projectName != oldWidget.projectName ||
+          widget.openSeq != oldWidget.openSeq) {
+        cubit.updateWorkspace(
+          projectName: widget.projectName,
+          rootPath: widget.rootPath,
+          targetUrl: widget.initialUrl,
+        );
+        _lastAppliedOpenSeq[cubit] = widget.openSeq;
+      }
     }
   }
 
   @override
   void dispose() {
+    final cubit = _cubit;
+    if (cubit != null && identical(_activeMountToken[cubit], _mountToken)) {
+      cubit.setTabActive(false);
+    }
     _urlController.dispose();
     _horizontalScrollController.dispose();
     super.dispose();

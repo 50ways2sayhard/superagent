@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -8,8 +8,10 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import fsPromises from 'node:fs/promises'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { Runner } from '../../src/adapters/runner/runner.ts'
@@ -715,6 +717,320 @@ test('5,000-file worktree prepare and fallback cleanup keep event-loop max delay
     cleanMaxMs < 25,
     `expected fallback cleanupTicketWorktree max event-loop delay < 25 ms, got ${cleanMaxMs.toFixed(2)} ms`,
   )
+})
+
+test('copyWorktreeIncludes prunes unrelated subtrees for anchored rules', async () => {
+  const root = tempDir('sa-wt-prune-anchored-')
+  const sourceDir = join(root, 'src-repo')
+  const worktreeDir = join(root, 'wt')
+  mkdirSync(sourceDir, { recursive: true })
+  mkdirSync(worktreeDir, { recursive: true })
+
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    '/.env\nconfig/*.local.json\nignored/dir-0/**\n',
+    'utf8',
+  )
+  writeFileSync(join(sourceDir, '.env'), 'ROOT_ENV=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'config', 'nested'), { recursive: true })
+  writeFileSync(join(sourceDir, 'config', 'dev.local.json'), '{"dev":true}\n', 'utf8')
+  writeFileSync(join(sourceDir, 'config', 'nested', 'deep.local.json'), '{"deep":true}\n', 'utf8')
+  mkdirSync(join(sourceDir, 'ignored', 'dir-0', 'sub'), { recursive: true })
+  writeFileSync(join(sourceDir, 'ignored', 'dir-0', 'sub', 'a.txt'), 'keep\n', 'utf8')
+  mkdirSync(join(sourceDir, 'ignored', 'dir-1', 'deep'), { recursive: true })
+  writeFileSync(join(sourceDir, 'ignored', 'dir-1', 'deep', 'b.txt'), 'skip\n', 'utf8')
+  mkdirSync(join(sourceDir, 'unrelated', 'sub'), { recursive: true })
+  writeFileSync(join(sourceDir, 'unrelated', 'sub', '.env'), 'SHOULD_NOT_COPY=1\n', 'utf8')
+
+  const readDirs: string[] = []
+  const origReaddir = fsPromises.readdir
+  const spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readDirs.push(String(args[0]))
+    return origReaddir(...args)
+  })
+  try {
+    const copied = await copyWorktreeIncludes(sourceDir, worktreeDir)
+    assert.deepEqual([...copied].sort(), [
+      '.env',
+      'config/dev.local.json',
+      'ignored/dir-0/sub/a.txt',
+    ])
+    assert.equal(existsSync(join(worktreeDir, 'config', 'nested', 'deep.local.json')), false)
+    assert.equal(existsSync(join(worktreeDir, 'ignored', 'dir-1', 'deep', 'b.txt')), false)
+    assert.equal(existsSync(join(worktreeDir, 'unrelated', 'sub', '.env')), false)
+
+    assert.equal(
+      readDirs.some((d) => d.includes('unrelated')),
+      false,
+      `expected unrelated/ to be pruned, got readdir calls: ${JSON.stringify(readDirs)}`,
+    )
+    assert.equal(
+      readDirs.some((d) => d.includes('dir-1')),
+      false,
+      `expected ignored/dir-1/ to be pruned, got readdir calls: ${JSON.stringify(readDirs)}`,
+    )
+    assert.equal(
+      readDirs.some((d) => d.includes(join('config', 'nested'))),
+      false,
+      `expected config/nested/ to be pruned, got readdir calls: ${JSON.stringify(readDirs)}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+})
+
+test('copyWorktreeIncludes skips only node_modules by default, preserves build-named dirs, and supports wildcard opt-in', async () => {
+  const root = tempDir('sa-wt-default-skips-')
+  const sourceDir = join(root, 'src-repo')
+  const worktreeDir = join(root, 'wt')
+  mkdirSync(sourceDir, { recursive: true })
+  mkdirSync(worktreeDir, { recursive: true })
+
+  // 1. Unanchored/wildcard rules skip `node_modules` (even with comments or negations mentioning it),
+  //    but do NOT silently drop matches inside directories named `build`, `out`, `dist`, `target`, etc.
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    '# node_modules comment should not opt in\n.env\n*.local.json\n**/*.env\n!node_modules/\n',
+    'utf8',
+  )
+  mkdirSync(join(sourceDir, 'packages', 'build'), { recursive: true })
+  writeFileSync(join(sourceDir, 'packages', 'build', '.env'), 'BUILD_ENV=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'tools', 'out'), { recursive: true })
+  writeFileSync(join(sourceDir, 'tools', 'out', 'config.local.json'), '{"out":true}\n', 'utf8')
+  mkdirSync(join(sourceDir, 'dist', 'nested'), { recursive: true })
+  writeFileSync(join(sourceDir, 'dist', 'nested', '.env'), 'DIST_ENV=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'node_modules', 'pkg'), { recursive: true })
+  writeFileSync(join(sourceDir, 'node_modules', 'pkg', '.env'), 'SKIP=1\n', 'utf8')
+
+  const readDirs1: string[] = []
+  const origReaddir = fsPromises.readdir
+  let spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readDirs1.push(String(args[0]))
+    return origReaddir(...args)
+  })
+  try {
+    const copied = await copyWorktreeIncludes(sourceDir, worktreeDir)
+    assert.deepEqual([...copied].sort(), [
+      'dist/nested/.env',
+      'packages/build/.env',
+      'tools/out/config.local.json',
+    ])
+    assert.equal(
+      readDirs1.some((d) => d.includes('node_modules')),
+      false,
+      `expected node_modules/ to be skipped, got readdir calls: ${JSON.stringify(readDirs1)}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+
+  // 2. Literal and wildcard positive rules targeting node_modules or build-named dirs opt them in
+  //    while still pruning unrelated subdirectories.
+  const worktreeDir2 = join(root, 'wt2')
+  mkdirSync(worktreeDir2, { recursive: true })
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    'd*st/manifest.json\nb?ild/local.cfg\nout*/config.json\nnode_*/.cache/config.json\n',
+    'utf8',
+  )
+  writeFileSync(join(sourceDir, 'dist', 'manifest.json'), '{"ok":true}\n', 'utf8')
+  mkdirSync(join(sourceDir, 'build'), { recursive: true })
+  writeFileSync(join(sourceDir, 'build', 'local.cfg'), 'cfg=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'out'), { recursive: true })
+  writeFileSync(join(sourceDir, 'out', 'config.json'), '{"o":1}\n', 'utf8')
+  mkdirSync(join(sourceDir, 'node_modules', '.cache'), { recursive: true })
+  writeFileSync(
+    join(sourceDir, 'node_modules', '.cache', 'config.json'),
+    '{"cached":true}\n',
+    'utf8',
+  )
+  mkdirSync(join(sourceDir, 'node_modules', 'lodash'), { recursive: true })
+  writeFileSync(
+    join(sourceDir, 'node_modules', 'lodash', 'index.js'),
+    'module.exports = {}\n',
+    'utf8',
+  )
+
+  const readDirs2: string[] = []
+  spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readDirs2.push(String(args[0]))
+    return origReaddir(...args)
+  })
+  try {
+    const copied2 = await copyWorktreeIncludes(sourceDir, worktreeDir2)
+    assert.deepEqual([...copied2].sort(), [
+      'build/local.cfg',
+      'dist/manifest.json',
+      'node_modules/.cache/config.json',
+      'out/config.json',
+    ])
+    assert.equal(
+      readDirs2.some((d) => d.includes('lodash')),
+      false,
+      `expected node_modules/lodash to be pruned, got readdir calls: ${JSON.stringify(readDirs2)}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+})
+
+test('copyWorktreeIncludes prunes negated directories and respects later positive re-inclusion', async () => {
+  const root = tempDir('sa-wt-negated-dir-')
+  const sourceDir = join(root, 'src-repo')
+  const worktreeDir = join(root, 'wt')
+  mkdirSync(sourceDir, { recursive: true })
+  mkdirSync(worktreeDir, { recursive: true })
+
+  mkdirSync(join(sourceDir, 'secrets', 'active'), { recursive: true })
+  mkdirSync(join(sourceDir, 'secrets', 'archive', 'old'), { recursive: true })
+  writeFileSync(join(sourceDir, 'secrets', 'active', 'key.txt'), 'active\n', 'utf8')
+  writeFileSync(join(sourceDir, 'secrets', 'archive', 'keep.txt'), 'keep\n', 'utf8')
+  writeFileSync(join(sourceDir, 'secrets', 'archive', 'drop.txt'), 'drop\n', 'utf8')
+  writeFileSync(join(sourceDir, 'secrets', 'archive', 'old', 'ancient.txt'), 'old\n', 'utf8')
+
+  // 1. Negated directory without later re-inclusion is never read.
+  writeFileSync(join(sourceDir, '.worktreeinclude'), 'secrets/\n!secrets/archive/\n', 'utf8')
+  const readDirs1: string[] = []
+  const origReaddir = fsPromises.readdir
+  let spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readDirs1.push(String(args[0]))
+    return origReaddir(...args)
+  })
+  try {
+    const copied1 = await copyWorktreeIncludes(sourceDir, worktreeDir)
+    assert.deepEqual(copied1, ['secrets/active/key.txt'])
+    assert.equal(
+      readDirs1.some((d) => d.includes('archive')),
+      false,
+      `expected secrets/archive to be pruned, got readdir calls: ${JSON.stringify(readDirs1)}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+
+  // 2. Later positive rule re-includes secrets/archive/keep.txt while still pruning secrets/archive/old/.
+  const worktreeDir2 = join(root, 'wt2')
+  mkdirSync(worktreeDir2, { recursive: true })
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    'secrets/\n!secrets/archive/\nsecrets/archive/keep.txt\n',
+    'utf8',
+  )
+  const readDirs2: string[] = []
+  spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readDirs2.push(String(args[0]))
+    return origReaddir(...args)
+  })
+  try {
+    const copied2 = await copyWorktreeIncludes(sourceDir, worktreeDir2)
+    assert.deepEqual([...copied2].sort(), ['secrets/active/key.txt', 'secrets/archive/keep.txt'])
+    assert.equal(existsSync(join(worktreeDir2, 'secrets', 'archive', 'drop.txt')), false)
+    assert.equal(
+      readDirs2.some((d) => d.includes(join('archive', 'old'))),
+      false,
+      `expected secrets/archive/old to be pruned, got readdir calls: ${JSON.stringify(readDirs2)}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+})
+
+test('copyWorktreeIncludes handles symlinked files and directories with pruning and root containment', async () => {
+  const root = tempDir('sa-wt-symlinks-')
+  const sourceDir = join(root, 'src-repo')
+  const outsideDir = join(root, 'outside')
+  const worktreeDir = join(root, 'wt')
+  mkdirSync(sourceDir, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  mkdirSync(worktreeDir, { recursive: true })
+
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    'linked.env\nlinked-dir/\noutside.env\n',
+    'utf8',
+  )
+  writeFileSync(join(sourceDir, 'real.env'), 'REAL=1\n', 'utf8')
+  writeFileSync(join(sourceDir, 'ignored-real.txt'), 'NOPE=1\n', 'utf8')
+  writeFileSync(join(outsideDir, 'secret.env'), 'OUTSIDE=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'real-dir'), { recursive: true })
+  writeFileSync(join(sourceDir, 'real-dir', 'item.txt'), 'ITEM=1\n', 'utf8')
+
+  symlinkSync(join(sourceDir, 'real.env'), join(sourceDir, 'linked.env'))
+  symlinkSync(join(sourceDir, 'ignored-real.txt'), join(sourceDir, 'ignored-link.txt'))
+  symlinkSync(join(outsideDir, 'secret.env'), join(sourceDir, 'outside.env'))
+  symlinkSync(join(sourceDir, 'real-dir'), join(sourceDir, 'linked-dir'))
+
+  const copied = await copyWorktreeIncludes(sourceDir, worktreeDir)
+  assert.deepEqual([...copied].sort(), ['linked-dir/item.txt', 'linked.env'])
+  assert.equal(readFileSync(join(worktreeDir, 'linked.env'), 'utf8'), 'REAL=1\n')
+  assert.equal(readFileSync(join(worktreeDir, 'linked-dir', 'item.txt'), 'utf8'), 'ITEM=1\n')
+  assert.equal(existsSync(join(worktreeDir, 'outside.env')), false)
+  assert.equal(existsSync(join(worktreeDir, 'ignored-link.txt')), false)
+})
+
+test('copyWorktreeIncludes keeps readdir count bounded when large artifact trees exist', async () => {
+  const root = tempDir('sa-wt-bounded-readdir-')
+  const sourceDir = join(root, 'src-repo')
+  const worktreeDir = join(root, 'wt')
+  mkdirSync(sourceDir, { recursive: true })
+  mkdirSync(worktreeDir, { recursive: true })
+
+  writeFileSync(join(sourceDir, '.env'), 'OK=1\n', 'utf8')
+  mkdirSync(join(sourceDir, 'config'), { recursive: true })
+  writeFileSync(join(sourceDir, 'config', 'app.local.json'), '{"ok":true}\n', 'utf8')
+
+  for (const artifactRoot of ['target', 'dist', 'build', '.venv', 'node_modules']) {
+    for (let d = 0; d < 25; d++) {
+      const dir = join(sourceDir, artifactRoot, `chunk-${d}`)
+      mkdirSync(dir, { recursive: true })
+      for (let f = 0; f < 10; f++) {
+        writeFileSync(join(dir, `artifact-${f}.bin`), 'x', 'utf8')
+      }
+    }
+  }
+
+  // 1. Anchored rules prune all unrelated artifact trees via prefix pruning.
+  writeFileSync(join(sourceDir, '.worktreeinclude'), '/.env\nconfig/*.local.json\n', 'utf8')
+  let readdirCount = 0
+  const origReaddir = fsPromises.readdir
+  let spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readdirCount++
+    return origReaddir(...args)
+  })
+  try {
+    const copied = await copyWorktreeIncludes(sourceDir, worktreeDir)
+    assert.deepEqual([...copied].sort(), ['.env', 'config/app.local.json'])
+    assert.ok(
+      readdirCount < 10,
+      `expected bounded readdir calls (< 10) for anchored rules with large artifact trees, got ${readdirCount}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
+
+  // 2. Unanchored rule with explicit negated artifact dirs + implicit node_modules skip stays bounded.
+  const worktreeDir2 = join(root, 'wt2')
+  mkdirSync(worktreeDir2, { recursive: true })
+  writeFileSync(
+    join(sourceDir, '.worktreeinclude'),
+    '.env\nconfig/*.local.json\n!target/\n!dist/\n!build/\n!.venv/\n',
+    'utf8',
+  )
+  readdirCount = 0
+  spy = mock.method(fsPromises, 'readdir', (...args: Parameters<typeof origReaddir>) => {
+    readdirCount++
+    return origReaddir(...args)
+  })
+  try {
+    const copied2 = await copyWorktreeIncludes(sourceDir, worktreeDir2)
+    assert.deepEqual([...copied2].sort(), ['.env', 'config/app.local.json'])
+    assert.ok(
+      readdirCount < 10,
+      `expected bounded readdir calls (< 10) for negated artifact trees, got ${readdirCount}`,
+    )
+  } finally {
+    spy.mock.restore()
+  }
 })
 
 function resolveRealGit(): string {

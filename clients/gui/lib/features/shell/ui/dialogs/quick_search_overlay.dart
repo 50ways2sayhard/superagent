@@ -337,6 +337,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     return switch (command.id) {
       QuickSearchCommandId.toggleRightDock => LucideIcons.panelRight,
       QuickSearchCommandId.newTerminalTab => LucideIcons.terminal,
+      QuickSearchCommandId.openPreviewTab => LucideIcons.globe,
       QuickSearchCommandId.focusComposer => LucideIcons.squarePen,
       QuickSearchCommandId.toggleTheme => LucideIcons.sunMoon,
       QuickSearchCommandId.toggleSidebar => LucideIcons.panelLeft,
