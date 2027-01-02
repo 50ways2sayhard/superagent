@@ -6,6 +6,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/platform/deep_link_parser.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../governance/state/governance_bloc.dart';
@@ -213,7 +214,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                 child: const Text('启动待执行任务'),
               ),
             ),
-          SaMenu(
+          AccessiblePopoverMenu(
             alignEnd: true,
             popupGap: 6,
             entriesBuilder: (_) {
@@ -303,14 +304,17 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
                 ],
               ];
             },
-            triggerBuilder: (context, _, toggle) => AppIconButton(
-              key: const Key('plans.detail.moreMenu'),
-              semanticLabel: '更多操作',
-              variant: SaButtonVariant.ghost,
-              size: SaButtonSize.xs,
-              onPress: toggle,
-              child: const Icon(LucideIcons.ellipsis, size: 15),
-            ),
+            triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+                AppIconButton(
+                  key: const Key('plans.detail.moreMenu'),
+                  focusNode: triggerFocusNode,
+                  expanded: expanded,
+                  semanticLabel: '更多操作',
+                  variant: SaButtonVariant.ghost,
+                  size: SaButtonSize.xs,
+                  onPress: toggle,
+                  child: const Icon(LucideIcons.ellipsis, size: 15),
+                ),
           ),
         ],
       ),

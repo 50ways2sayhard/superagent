@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'accessible_popover.dart';
 import 'app_icon_button.dart';
 import 'app_tooltip.dart';
 
@@ -272,7 +273,7 @@ class DockToolbar extends StatelessWidget {
       );
     }
 
-    return SaMenu(
+    return AccessiblePopoverMenu(
       alignEnd: true,
       popupGap: 4,
       entriesBuilder: (_) => <SaMenuEntry>[
@@ -283,18 +284,21 @@ class DockToolbar extends StatelessWidget {
         for (final action in destructiveActions)
           buildOverflowItem(action, destructive: true),
       ],
-      triggerBuilder: (ctx, _, toggle) => AppIconButton.compact(
-        key: overflowButtonKey,
-        semanticLabel: overflowSemanticLabel,
-        tooltip: overflowSemanticLabel,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        onPress: toggle,
-        child: Icon(
-          LucideIcons.ellipsis,
-          size: 14,
-          color: theme.colors.mutedForeground,
-        ),
-      ),
+      triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+          AppIconButton.compact(
+            key: overflowButtonKey,
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: overflowSemanticLabel,
+            tooltip: overflowSemanticLabel,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            onPress: toggle,
+            child: Icon(
+              LucideIcons.ellipsis,
+              size: 14,
+              color: theme.colors.mutedForeground,
+            ),
+          ),
     );
   }
 }

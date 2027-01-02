@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_ui/superagent_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'accessible_popover.dart';
 import 'app_tooltip.dart';
 import 'board_shortcut_isolation_scope.dart';
 import 'focusable_interactive_control.dart';
@@ -202,6 +203,8 @@ class EditorialGhostAction extends StatelessWidget {
   final String? tooltip;
   final Color? foregroundColor;
   final bool compact;
+  final FocusNode? focusNode;
+  final bool? expanded;
 
   const EditorialGhostAction({
     super.key,
@@ -213,6 +216,8 @@ class EditorialGhostAction extends StatelessWidget {
     this.tooltip,
     this.foregroundColor,
     this.compact = false,
+    this.focusNode,
+    this.expanded,
   }) : assert(
          (semanticLabel != null && semanticLabel != '') ||
              label != '' ||
@@ -236,6 +241,8 @@ class EditorialGhostAction extends StatelessWidget {
     return FocusableInteractiveControl(
       onTap: onTap,
       enabled: enabled,
+      focusNode: focusNode,
+      expanded: expanded,
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       semanticLabel: effectiveSemanticLabel,
       builder: (context, hovered, _) {
@@ -289,7 +296,7 @@ class EditorialGhostAction extends StatelessWidget {
   }
 }
 
-/// Loomr-style inline `暂缓 ⌄` menu trigger backed by [SaMenu].
+/// Loomr-style inline `暂缓 ⌄` menu trigger backed by [AccessiblePopoverMenu].
 class EditorialSnoozeMenu extends StatelessWidget {
   final Key? triggerKey;
   final Key? key4h;
@@ -317,7 +324,7 @@ class EditorialSnoozeMenu extends StatelessWidget {
     return BoardShortcutIsolationScope(
       child: Semantics(
         container: true,
-        child: SaMenu(
+        child: AccessiblePopoverMenu(
           alignEnd: true,
           popupGap: 4,
           minWidth: 132,
@@ -341,14 +348,17 @@ class EditorialSnoozeMenu extends StatelessWidget {
               onSelected: () => onSnooze(const Duration(days: 3)),
             ),
           ],
-          triggerBuilder: (ctx, _, toggle) => EditorialGhostAction(
-            key: triggerKey,
-            label: label,
-            trailingIcon: LucideIcons.chevronDown,
-            compact: compact,
-            tooltip: '暂缓提醒',
-            onTap: disabled ? null : toggle,
-          ),
+          triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+              EditorialGhostAction(
+                key: triggerKey,
+                focusNode: triggerFocusNode,
+                expanded: expanded,
+                label: label,
+                trailingIcon: LucideIcons.chevronDown,
+                compact: compact,
+                tooltip: '暂缓提醒',
+                onTap: disabled ? null : toggle,
+              ),
         ),
       ),
     );

@@ -7,6 +7,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/timezone/iana_timezone.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/completion_popup.dart';
 
@@ -82,7 +83,7 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
             final popoverWidth = constraints.hasBoundedWidth
                 ? math.min(viewportMaxWidth, constraints.maxWidth)
                 : viewportMaxWidth;
-            return SaPopover(
+            return AccessiblePopover(
               alignEnd: false,
               popupGap: 4,
               minWidth: 0,
@@ -97,63 +98,66 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
                   _selectTimezone(tzId);
                 },
               ),
-              triggerBuilder: (ctx, _, toggle) => SaTextField(
-                key: const Key('shell.cron.tzField'),
-                enabled: widget.enabled,
-                controller: widget.controller,
-                onChanged: (value) {
-                  if (value == _lastText) return;
-                  _lastText = value;
-                  widget.onChanged();
-                },
-                labelWidget: const Text('时区'),
-                descriptionWidget: Text(
-                  offsetHint != null
-                      ? '当前偏移：$offsetHint · 从内置 IANA 时区库选择，留空为本机时区'
-                      : '从内置 IANA 时区库选择，留空为本机时区',
-                  style: helperStyle,
-                ),
-                hint: '留空为本机时区（例如：America/New_York、Asia/Shanghai）',
-                leading: Icon(
-                  LucideIcons.globe,
-                  size: 14,
-                  color: theme.colors.mutedForeground,
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (widget.enabled && currentTz.isNotEmpty)
-                      AppIconButton.compact(
-                        key: const Key('shell.cron.tzClear'),
-                        semanticLabel: '清除时区',
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
-                        padding: const EdgeInsets.all(4),
-                        onPress: () => _selectTimezone(''),
-                        child: Icon(
-                          LucideIcons.x,
-                          size: 13,
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                    AppIconButton.compact(
-                      key: const Key('shell.cron.tzDropdown'),
-                      semanticLabel: '选择内置 IANA 时区',
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      padding: const EdgeInsets.all(4),
-                      onPress: widget.enabled ? toggle : null,
-                      child: Icon(
-                        LucideIcons.chevronDown,
-                        size: 14,
-                        color: theme.colors.mutedForeground,
-                      ),
+              triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+                  SaTextField(
+                    key: const Key('shell.cron.tzField'),
+                    enabled: widget.enabled,
+                    controller: widget.controller,
+                    onChanged: (value) {
+                      if (value == _lastText) return;
+                      _lastText = value;
+                      widget.onChanged();
+                    },
+                    labelWidget: const Text('时区'),
+                    descriptionWidget: Text(
+                      offsetHint != null
+                          ? '当前偏移：$offsetHint · 从内置 IANA 时区库选择，留空为本机时区'
+                          : '从内置 IANA 时区库选择，留空为本机时区',
+                      style: helperStyle,
                     ),
-                  ],
-                ),
-              ),
+                    hint: '留空为本机时区（例如：America/New_York、Asia/Shanghai）',
+                    leading: Icon(
+                      LucideIcons.globe,
+                      size: 14,
+                      color: theme.colors.mutedForeground,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.enabled && currentTz.isNotEmpty)
+                          AppIconButton.compact(
+                            key: const Key('shell.cron.tzClear'),
+                            semanticLabel: '清除时区',
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                            padding: const EdgeInsets.all(4),
+                            onPress: () => _selectTimezone(''),
+                            child: Icon(
+                              LucideIcons.x,
+                              size: 13,
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                        AppIconButton.compact(
+                          key: const Key('shell.cron.tzDropdown'),
+                          focusNode: triggerFocusNode,
+                          expanded: expanded,
+                          semanticLabel: '选择内置 IANA 时区',
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          padding: const EdgeInsets.all(4),
+                          onPress: widget.enabled ? toggle : null,
+                          child: Icon(
+                            LucideIcons.chevronDown,
+                            size: 14,
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
             );
           },
         ),

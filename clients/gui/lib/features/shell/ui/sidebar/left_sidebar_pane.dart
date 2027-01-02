@@ -14,6 +14,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../../core/platform/shortcut_platform.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -845,7 +846,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final plansSelected = layout.section == NavSection.plans && !inPlansDetail;
 
     if (isFolded && activePlans.isNotEmpty) {
-      return SaMenu(
+      return AccessiblePopoverMenu(
         alignEnd: false,
         popupGap: 8,
         entriesBuilder: (_) => <SaMenuEntry>[
@@ -887,23 +888,26 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               ),
             ),
         ],
-        triggerBuilder: (ctx, _, toggle) => _SidebarNavEntryTile(
-          tileKey: const Key('shell.nav.plans'),
-          icon: LucideIcons.listChecks,
-          label: '计划',
-          count: activePlans.length,
-          shortcutHint: shortcutHint,
-          revealShortcutHintsListenable: revealShortcutHintsListenable,
-          hasAttentionDot: hasRailAttention,
-          attentionDotKey: const Key('shell.nav.plans.attentionDot'),
-          selected: layout.section == NavSection.plans,
-          rowHeight: rowHeight,
-          expandedInnerWidth: expandedInnerWidth,
-          labelOpacity: labelOpacity,
-          railOpacity: railOpacity,
-          isFolded: true,
-          onTap: toggle,
-        ),
+        triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
+            _SidebarNavEntryTile(
+              tileKey: const Key('shell.nav.plans'),
+              focusNode: triggerFocusNode,
+              menuExpanded: expanded,
+              icon: LucideIcons.listChecks,
+              label: '计划',
+              count: activePlans.length,
+              shortcutHint: shortcutHint,
+              revealShortcutHintsListenable: revealShortcutHintsListenable,
+              hasAttentionDot: hasRailAttention,
+              attentionDotKey: const Key('shell.nav.plans.attentionDot'),
+              selected: layout.section == NavSection.plans,
+              rowHeight: rowHeight,
+              expandedInnerWidth: expandedInnerWidth,
+              labelOpacity: labelOpacity,
+              railOpacity: railOpacity,
+              isFolded: true,
+              onTap: toggle,
+            ),
       );
     }
 
@@ -1146,6 +1150,8 @@ class _SidebarNavEntryTile extends StatelessWidget {
   final double labelOpacity;
   final double railOpacity;
   final bool isFolded;
+  final FocusNode? focusNode;
+  final bool? menuExpanded;
   final VoidCallback onTap;
 
   const _SidebarNavEntryTile({
@@ -1172,6 +1178,8 @@ class _SidebarNavEntryTile extends StatelessWidget {
     required this.labelOpacity,
     required this.railOpacity,
     required this.isFolded,
+    this.focusNode,
+    this.menuExpanded,
     required this.onTap,
   });
 
@@ -1216,6 +1224,8 @@ class _SidebarNavEntryTile extends StatelessWidget {
         children: [
           _FocusableSidebarControl(
             key: tileKey,
+            focusNode: focusNode,
+            expanded: menuExpanded,
             minHeight: rowHeight,
             radius: _kControlRadius,
             selected: selected,

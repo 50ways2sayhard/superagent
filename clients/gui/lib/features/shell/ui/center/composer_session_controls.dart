@@ -6,6 +6,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../governance/ui/shared/thinking_level_options.dart';
 import 'composer_routing_bar.dart';
@@ -674,15 +675,17 @@ class _PermissionModeSelector extends StatelessWidget {
     final pillLabel = sessionPermissionPillLabel(selected);
     final shortcut = _shortcutHint('M');
 
-    return SaPopover(
+    return AccessiblePopover(
       alignEnd: false,
       popupGap: 8,
       minWidth: 248,
       maxWidth: 280,
       padding: const EdgeInsets.all(6),
-      triggerBuilder: (context, isOpen, toggle) {
+      triggerBuilder: (context, isOpen, triggerFocusNode, toggle) {
         return FocusableInteractiveControl(
           key: const Key('shell.composer.permissionTrigger'),
+          focusNode: triggerFocusNode,
+          expanded: isOpen,
           semanticLabel: '权限模式：$pillLabel（$shortcut）',
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
           onTap: disabled
@@ -954,15 +957,17 @@ class _EffortSelector extends StatelessWidget {
     final pillLabel = sessionEffortPillLabel(selected);
     final shortcut = _shortcutHint('E');
 
-    return SaPopover(
+    return AccessiblePopover(
       alignEnd: false,
       popupGap: 8,
       minWidth: 204,
       maxWidth: 240,
       padding: const EdgeInsets.all(6),
-      triggerBuilder: (context, isOpen, toggle) {
+      triggerBuilder: (context, isOpen, triggerFocusNode, toggle) {
         return FocusableInteractiveControl(
           key: const Key('shell.composer.effortTrigger'),
+          focusNode: triggerFocusNode,
+          expanded: isOpen,
           semanticLabel: '推理强度：$pillLabel（$shortcut）',
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
           onTap: disabled

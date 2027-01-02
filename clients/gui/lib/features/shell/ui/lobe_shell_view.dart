@@ -14,6 +14,7 @@ import 'package:superagent_ui/superagent_ui.dart';
 import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../git_diff/state/review_comment.dart';
 import '../../governance/state/governance_bloc.dart';
@@ -2046,47 +2047,49 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
       widget.maxWidth,
     );
 
-    return Semantics(
-      key: widget.handleKey,
-      container: true,
-      slider: true,
-      label: widget.semanticLabel,
-      value: '${widget.currentWidth.round()}px',
-      increasedValue: '${increasedWidth.round()}px',
-      decreasedValue: '${decreasedWidth.round()}px',
-      onIncrease: () => widget.onStepWidth(step),
-      onDecrease: () => widget.onStepWidth(-step),
-      child: SaMenu(
-        controller: _menuController,
-        alignEnd:
-            widget.menuAnchor == Alignment.topRight ||
-            widget.menuAnchor == Alignment.bottomRight,
-        popupGap: 6,
-        entriesBuilder: (_) => <SaMenuEntry>[
-          SaMenuItem(
-            key: Key('${widget.menuKeyPrefix}.narrower'),
-            enabled: canNarrow,
-            icon: const Icon(LucideIcons.minus, size: 14),
-            label: '收窄 (-${step.round()}px)',
-            onSelected: () => widget.onStepWidth(-step),
-          ),
-          SaMenuItem(
-            key: Key('${widget.menuKeyPrefix}.wider'),
-            enabled: canWiden,
-            icon: const Icon(LucideIcons.plus, size: 14),
-            label: '加宽 (+${step.round()}px)',
-            onSelected: () => widget.onStepWidth(step),
-          ),
-          SaMenuItem(
-            key: Key('${widget.menuKeyPrefix}.reset'),
-            enabled: canReset,
-            icon: const Icon(LucideIcons.rotateCcw, size: 14),
-            label: '恢复默认 (${widget.defaultWidth.round()}px)',
-            onSelected: widget.onResetWidth,
-          ),
-        ],
-        triggerBuilder: (context, _, toggle) => FocusableActionDetector(
-          focusNode: _focusNode,
+    return AccessiblePopoverMenu(
+      controller: _menuController,
+      childFocusNode: _focusNode,
+      alignEnd:
+          widget.menuAnchor == Alignment.topRight ||
+          widget.menuAnchor == Alignment.bottomRight,
+      popupGap: 6,
+      entriesBuilder: (_) => <SaMenuEntry>[
+        SaMenuItem(
+          key: Key('${widget.menuKeyPrefix}.narrower'),
+          enabled: canNarrow,
+          icon: const Icon(LucideIcons.minus, size: 14),
+          label: '收窄 (-${step.round()}px)',
+          onSelected: () => widget.onStepWidth(-step),
+        ),
+        SaMenuItem(
+          key: Key('${widget.menuKeyPrefix}.wider'),
+          enabled: canWiden,
+          icon: const Icon(LucideIcons.plus, size: 14),
+          label: '加宽 (+${step.round()}px)',
+          onSelected: () => widget.onStepWidth(step),
+        ),
+        SaMenuItem(
+          key: Key('${widget.menuKeyPrefix}.reset'),
+          enabled: canReset,
+          icon: const Icon(LucideIcons.rotateCcw, size: 14),
+          label: '恢复默认 (${widget.defaultWidth.round()}px)',
+          onSelected: widget.onResetWidth,
+        ),
+      ],
+      triggerBuilder: (context, expanded, triggerFocusNode, toggle) => Semantics(
+        key: widget.handleKey,
+        container: true,
+        slider: true,
+        expanded: expanded,
+        label: widget.semanticLabel,
+        value: '${widget.currentWidth.round()}px',
+        increasedValue: '${increasedWidth.round()}px',
+        decreasedValue: '${decreasedWidth.round()}px',
+        onIncrease: () => widget.onStepWidth(step),
+        onDecrease: () => widget.onStepWidth(-step),
+        child: FocusableActionDetector(
+          focusNode: triggerFocusNode,
           mouseCursor: SystemMouseCursors.resizeColumn,
           onShowHoverHighlight: (v) {
             if (_hovered != v && mounted) setState(() => _hovered = v);

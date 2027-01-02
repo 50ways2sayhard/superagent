@@ -13,6 +13,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
@@ -1052,7 +1053,7 @@ class _AddTabButton extends StatelessWidget {
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
-    return SaMenu(
+    return AccessiblePopoverMenu(
       alignEnd: true,
       popupGap: 6,
       entriesBuilder: (_) {
@@ -1115,14 +1116,17 @@ class _AddTabButton extends StatelessWidget {
           ),
         ];
       },
-      triggerBuilder: (context, _, toggle) => AppIconButton(
-        key: const Key('shell.rightDock.addTabButton'),
-        semanticLabel: '添加标签页',
-        variant: SaButtonVariant.ghost,
-        size: SaButtonSize.xs,
-        onPress: toggle,
-        child: const Icon(LucideIcons.plus, size: 15),
-      ),
+      triggerBuilder: (context, expanded, triggerFocusNode, toggle) =>
+          AppIconButton(
+            key: const Key('shell.rightDock.addTabButton'),
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            semanticLabel: '添加标签页',
+            variant: SaButtonVariant.ghost,
+            size: SaButtonSize.xs,
+            onPress: toggle,
+            child: const Icon(LucideIcons.plus, size: 15),
+          ),
     );
   }
 }

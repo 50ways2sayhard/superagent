@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/fs_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/widgets/accessible_popover.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/guarded_authoring_dialog.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -512,13 +513,15 @@ class GitPrActionBar extends StatelessWidget {
               ),
               if (prActionItems.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                SaMenu(
+                AccessiblePopoverMenu(
                   alignEnd: true,
                   popupGap: 4,
                   entriesBuilder: (_) => prActionItems,
-                  triggerBuilder: (ctx, _, toggle) =>
+                  triggerBuilder: (ctx, expanded, triggerFocusNode, toggle) =>
                       FocusableInteractiveControl(
                         key: const Key('shell.gitDiff.prActionsMenu'),
+                        focusNode: triggerFocusNode,
+                        expanded: expanded,
                         semanticLabel: 'Git 与 PR 操作',
                         onTap: toggle,
                         borderRadius: BorderRadius.circular(SaTokens.radiusSm),

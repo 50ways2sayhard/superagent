@@ -12,6 +12,16 @@ import '../theme/sa_typography.dart';
 /// when [tristate] is true), keyboard `Space` activation, and `140ms linear`
 /// state transitions.
 class SaCheckbox extends StatefulWidget {
+  /// Visual width and height of the checkbox indicator box.
+  static const double boxSize = 16.0;
+
+  /// Default vertical padding applied inside the hit area so single-line
+  /// desktop checkboxes meet [SaTokens.minTargetSize] (24px, WCAG 2.2 SC 2.5.8)
+  /// while keeping the visual box at [boxSize].
+  static const double defaultVerticalPadding = SaTokens.minTargetSize > boxSize
+      ? (SaTokens.minTargetSize - boxSize) / 2
+      : 0.0;
+
   const SaCheckbox({
     required this.value,
     required this.onChanged,
@@ -22,6 +32,7 @@ class SaCheckbox extends StatefulWidget {
     this.enabled = true,
     this.semanticLabel,
     this.focusNode,
+    this.padding,
     super.key,
   });
 
@@ -34,6 +45,14 @@ class SaCheckbox extends StatefulWidget {
   final bool enabled;
   final String? semanticLabel;
   final FocusNode? focusNode;
+
+  /// Padding inside the interactive hit target around the checkbox row.
+  ///
+  /// Defaults to `EdgeInsets.symmetric(vertical: defaultVerticalPadding)`
+  /// (4.0px top and bottom) so single-line checkboxes reach at least 24.0px
+  /// hit height. Pass [EdgeInsets.zero] for compact non-interactive inline
+  /// indicators such as read-only markdown task list markers.
+  final EdgeInsetsGeometry? padding;
 
   @override
   State<SaCheckbox> createState() => _SaCheckboxState();
@@ -112,6 +131,10 @@ class _SaCheckboxState extends State<SaCheckbox> {
         widget.labelWidget != null ||
         widget.descriptionWidget != null;
 
+    final effectivePadding =
+        widget.padding ??
+        const EdgeInsets.symmetric(vertical: SaCheckbox.defaultVerticalPadding);
+
     return Semantics(
       checked: widget.value,
       mixed: indeterminate,
@@ -139,76 +162,81 @@ class _SaCheckboxState extends State<SaCheckbox> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: enabled ? _toggle : null,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: widget.descriptionWidget != null
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
-                children: <Widget>[
-                  Padding(
-                    padding: EdgeInsets.only(
-                      top: widget.descriptionWidget != null ? 2 : 0,
-                    ),
-                    child: AnimatedContainer(
-                      duration: SaMotion.navRow,
-                      curve: SaMotion.linear,
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        color: bg,
-                        borderRadius: BorderRadius.circular(SaTokens.radiusXs),
-                        border: Border.all(color: borderColor),
+              child: Padding(
+                padding: effectivePadding,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: widget.descriptionWidget != null
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: widget.descriptionWidget != null ? 2 : 0,
                       ),
-                      alignment: Alignment.center,
-                      child: filled
-                          ? SaIcon(
-                              indeterminate
-                                  ? SaIconKind.minus
-                                  : SaIconKind.check,
-                              size: 12,
-                              color: t.onPrimary,
-                            )
-                          : null,
+                      child: AnimatedContainer(
+                        duration: SaMotion.navRow,
+                        curve: SaMotion.linear,
+                        width: SaCheckbox.boxSize,
+                        height: SaCheckbox.boxSize,
+                        decoration: BoxDecoration(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(
+                            SaTokens.radiusXs,
+                          ),
+                          border: Border.all(color: borderColor),
+                        ),
+                        alignment: Alignment.center,
+                        child: filled
+                            ? SaIcon(
+                                indeterminate
+                                    ? SaIconKind.minus
+                                    : SaIconKind.check,
+                                size: 12,
+                                color: t.onPrimary,
+                              )
+                            : null,
+                      ),
                     ),
-                  ),
-                  if (hasText) ...<Widget>[
-                    const SizedBox(width: SaTokens.spaceSm),
-                    Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          if (widget.labelWidget != null)
-                            DefaultTextStyle.merge(
-                              style: SaTypography.bodySm.copyWith(
-                                color: t.onSurface,
+                    if (hasText) ...<Widget>[
+                      const SizedBox(width: SaTokens.spaceSm),
+                      Flexible(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            if (widget.labelWidget != null)
+                              DefaultTextStyle.merge(
+                                style: SaTypography.bodySm.copyWith(
+                                  color: t.onSurface,
+                                ),
+                                child: widget.labelWidget!,
+                              )
+                            else if (widget.label != null)
+                              Text(
+                                widget.label!,
+                                textHeightBehavior:
+                                    SaTypography.textHeightBehavior,
+                                style: SaTypography.bodySm.copyWith(
+                                  color: t.onSurface,
+                                ),
                               ),
-                              child: widget.labelWidget!,
-                            )
-                          else if (widget.label != null)
-                            Text(
-                              widget.label!,
-                              textHeightBehavior:
-                                  SaTypography.textHeightBehavior,
-                              style: SaTypography.bodySm.copyWith(
-                                color: t.onSurface,
+                            if (widget.descriptionWidget != null) ...<Widget>[
+                              const SizedBox(height: 2),
+                              DefaultTextStyle.merge(
+                                style: SaTypography.labelSm.copyWith(
+                                  color: t.onSurfaceVariant,
+                                  fontWeight: SaTypography.weightRegular,
+                                ),
+                                child: widget.descriptionWidget!,
                               ),
-                            ),
-                          if (widget.descriptionWidget != null) ...<Widget>[
-                            const SizedBox(height: 2),
-                            DefaultTextStyle.merge(
-                              style: SaTypography.labelSm.copyWith(
-                                color: t.onSurfaceVariant,
-                                fontWeight: SaTypography.weightRegular,
-                              ),
-                              child: widget.descriptionWidget!,
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

@@ -20,6 +20,7 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/center/workbench_composer.dart';
 import '../../../shell/ui/center/composer_session_controls.dart';
 import '../shared/ticket_actions.dart';
+import '../../../../core/widgets/accessible_popover.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -1136,7 +1137,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       );
     }
     final currentProfile = selected.worker?.profile;
-    return SaMenu(
+    return AccessiblePopoverMenu(
       alignEnd: false,
       popupGap: 6,
       entriesBuilder: (_) => <SaMenuEntry>[
@@ -1173,16 +1174,19 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             ),
           ),
       ],
-      triggerBuilder: (menuContext, _, toggle) => SaButton.custom(
-        key: const Key('shell.ticket.retryOptionsButton'),
-        variant: SaButtonVariant.outline,
-        size: SaButtonSize.xs,
-        mainAxisSize: MainAxisSize.min,
-        leading: const Icon(LucideIcons.sparkles, size: 12),
-        trailing: const Icon(LucideIcons.chevronDown, size: 11),
-        onPressed: retrying ? null : toggle,
-        child: const Text('全新重试 / 切换执行器'),
-      ),
+      triggerBuilder: (menuContext, expanded, triggerFocusNode, toggle) =>
+          SaButton.custom(
+            key: const Key('shell.ticket.retryOptionsButton'),
+            focusNode: triggerFocusNode,
+            expanded: expanded,
+            variant: SaButtonVariant.outline,
+            size: SaButtonSize.xs,
+            mainAxisSize: MainAxisSize.min,
+            leading: const Icon(LucideIcons.sparkles, size: 12),
+            trailing: const Icon(LucideIcons.chevronDown, size: 11),
+            onPressed: retrying ? null : toggle,
+            child: const Text('全新重试 / 切换执行器'),
+          ),
     );
   }
 }
