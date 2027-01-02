@@ -83,6 +83,19 @@ function maxInputCursor(inputs: readonly { id: string }[], fallback: number): nu
   return max
 }
 
+function parseTicketInputId(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null
+  }
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const stripped = trimmed.startsWith('input:') ? trimmed.slice('input:'.length) : trimmed
+  if (!/^\d+$/.test(stripped)) return null
+  const num = Number(stripped)
+  return Number.isSafeInteger(num) && num > 0 ? num : null
+}
+
 function snapshot(
   d: ClientApiDeps,
   ref: string,
@@ -487,6 +500,100 @@ export const conversationRoutes: Record<string, RouteDef> = {
       const res = d.dismissQuestion({ questionId, by: user })
       if (!res.ok) return fail(res.status, res.error)
       return { question: res.question }
+    },
+  },
+  'inputs/update': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const inputId = parseTicketInputId(b?.inputId)
+      if (inputId === null) return fail(400, 'invalid inputId')
+      if (typeof b?.text !== 'string' || !b.text.trim()) {
+        return fail(400, 'text is required')
+      }
+      if (!d.updatePendingInput) return fail(501, 'queued input editing is not supported')
+      const r = d.updatePendingInput(ticketId, inputId, b.text.trim(), user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can edit queued messages')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'input_not_found') {
+        return fail(404, 'no such queued message', { code: 'INPUT_NOT_FOUND' })
+      }
+      if (r === 'already_bound') {
+        return fail(409, 'that queued message has already been picked up by the active turn', {
+          code: 'INPUT_ALREADY_BOUND',
+        })
+      }
+      return {
+        ok: true,
+        ticketId,
+        inputId: `input:${inputId}`,
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
+    },
+  },
+  'inputs/cancel': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const inputId = parseTicketInputId(b?.inputId)
+      if (inputId === null) return fail(400, 'invalid inputId')
+      if (!d.cancelPendingInput) return fail(501, 'queued input cancellation is not supported')
+      const r = d.cancelPendingInput(ticketId, inputId, user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can remove queued messages')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'input_not_found') {
+        return fail(404, 'no such queued message', { code: 'INPUT_NOT_FOUND' })
+      }
+      if (r === 'already_bound') {
+        return fail(409, 'that queued message has already been picked up by the active turn', {
+          code: 'INPUT_ALREADY_BOUND',
+        })
+      }
+      return {
+        ok: true,
+        ticketId,
+        inputId: `input:${inputId}`,
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
+    },
+  },
+  'inputs/redirect': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (b?.reason !== undefined && b.reason !== null && typeof b.reason !== 'string') {
+        return fail(400, 'reason must be a string')
+      }
+      if (!d.interruptAndRedirect) return fail(501, 'interrupt and redirect is not supported')
+      const reason = typeof b?.reason === 'string' && b.reason.trim() ? b.reason.trim() : undefined
+      const r = d.interruptAndRedirect(ticketId, user, reason)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') {
+        return fail(403, 'only the person who asked or an admin can redirect this ticket')
+      }
+      if (r === 'ended') {
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      }
+      if (r === 'no_pending_inputs') {
+        return fail(409, 'no queued messages to redirect to', { code: 'NO_PENDING_INPUTS' })
+      }
+      return {
+        ok: true,
+        ticketId,
+        status: 'redirected',
+        phase: d.inspect.ticket(ticketId)?.phase ?? 'working',
+        inputs: d.queries.listTicketInputs(ticketId),
+      }
     },
   },
 }

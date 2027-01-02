@@ -6962,3 +6962,281 @@ test('workspace/github-repos enforces admin authz, GET happy path, limit validat
     }
   }
 })
+
+test('POST /api/v1/inputs/update and /inputs/cancel mutate unconsumed follow-ups atomically and reject bound inputs with 409', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+  let firstAssignmentId = ''
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) {
+        firstAssignmentId = spec.assignmentId
+        markFirstStarted()
+      } else if (launchedSpecs.length === 2) {
+        markSecondStarted()
+      }
+    },
+    async cancel() {},
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const debugToken = h.hub.users.add('queued-debug', { scope: 'readonly_debug' })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Refactor auth middleware',
+    requestId: 'queued-edit-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+  assert.ok(ticketId)
+
+  // Queue two follow-up replies while the active turn is still running.
+  const r1 = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Keep legacy /v1/token route',
+    requestId: 'queued-reply-1',
+  })
+  assert.equal(r1.status, 200)
+  const r2 = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Typo message to delete',
+    requestId: 'queued-reply-2',
+  })
+  assert.equal(r2.status, 200)
+
+  const msgs = await h.call('/api/v1/messages', { ticketId })
+  assert.equal(msgs.status, 200)
+  const pending = (
+    msgs.body.inputs as Array<{ id: string; text: string; assignmentId?: string }>
+  ).filter((i) => i.id.startsWith('input:') && !i.assignmentId)
+  assert.equal(pending.length, 2)
+  const [firstPending, secondPending] = pending
+
+  // GET requests must be rejected with 405.
+  for (const op of ['inputs/update', 'inputs/cancel', 'inputs/redirect']) {
+    const getRes = await fetch(`${h.url}/api/v1/${op}?ticketId=${encodeURIComponent(ticketId)}`, {
+      headers: { authorization: `Bearer ${h.tokens.alice}` },
+    })
+    assert.equal(getRes.status, 405, `GET ${op} should return 405`)
+  }
+
+  // Non-owner and readonly_debug tokens must be rejected with 403.
+  assert.equal(
+    (
+      await h.call(
+        '/api/v1/inputs/update',
+        { ticketId, inputId: firstPending.id, text: 'hacked' },
+        h.tokens.bob,
+      )
+    ).status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: firstPending.id }, h.tokens.bob))
+      .status,
+    403,
+  )
+  assert.equal(
+    (
+      await h.call(
+        '/api/v1/inputs/update',
+        { ticketId, inputId: firstPending.id, text: 'debug edit' },
+        debugToken,
+      )
+    ).status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: firstPending.id }, debugToken))
+      .status,
+    403,
+  )
+
+  // Validation and 404 checks.
+  assert.equal((await h.call('/api/v1/inputs/update', { ticketId })).status, 400)
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId, inputId: firstPending.id, text: '   ' }))
+      .status,
+    400,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId, inputId: 'trigger:1', text: 'nope' }))
+      .status,
+    400,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/update', { ticketId: 'T-missing', inputId: 1, text: 'x' }))
+      .status,
+    404,
+  )
+  assert.equal(
+    (await h.call('/api/v1/inputs/cancel', { ticketId, inputId: 'input:999999' })).status,
+    404,
+  )
+
+  // Edit first pending input and cancel second pending input.
+  const updated = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: firstPending.id,
+    text: 'Keep legacy /v1/token route intact for mobile clients',
+  })
+  assert.equal(updated.status, 200)
+  assert.equal(updated.body.ok, true)
+  const updatedInput = (
+    updated.body.inputs as Array<{ id: string; text: string; assignmentId?: string }>
+  ).find((i) => i.id === firstPending.id)
+  assert.equal(updatedInput?.text, 'Keep legacy /v1/token route intact for mobile clients')
+
+  const canceled = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: secondPending.id,
+  })
+  assert.equal(canceled.status, 200)
+  assert.equal(
+    (canceled.body.inputs as Array<{ id: string }>).some((i) => i.id === secondPending.id),
+    false,
+  )
+
+  // Finish the active turn normally; follow-up should deliver only the edited first input.
+  events.report(firstAssignmentId, { status: 'progress', summary: 'First turn done' })
+  events.ended(firstAssignmentId, { reason: 'turn_end' })
+  await secondStarted
+
+  assert.equal(launchedSpecs.length, 2)
+  const followUpSpec = launchedSpecs[1]
+  assert.equal(followUpSpec.resumeRef, `sess-${firstAssignmentId}`)
+  const followUpTexts = followUpSpec.context.map((item) => item.text)
+  assert.ok(followUpTexts.includes('Keep legacy /v1/token route intact for mobile clients'))
+  assert.equal(followUpTexts.includes('Typo message to delete'), false)
+
+  // Editing or canceling the now-bound input must fail with 409 INPUT_ALREADY_BOUND.
+  const editConflict = await h.call('/api/v1/inputs/update', {
+    ticketId,
+    inputId: firstPending.id,
+    text: 'Too late edit',
+  })
+  assert.equal(editConflict.status, 409)
+  assert.equal(editConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  const cancelConflict = await h.call('/api/v1/inputs/cancel', {
+    ticketId,
+    inputId: firstPending.id,
+  })
+  assert.equal(cancelConflict.status, 409)
+  assert.equal(cancelConflict.body.code, 'INPUT_ALREADY_BOUND')
+
+  // Cleanly finish the second turn.
+  events.report(followUpSpec.assignmentId, { status: 'ready', summary: 'All done' })
+  events.ended(followUpSpec.assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+})
+
+test('POST /api/v1/inputs/redirect cancels active turn without setting ticket_stopped and resumes same session with queued input', async (t) => {
+  const launchedSpecs: AssignmentSpec[] = []
+  const cancelledIds: string[] = []
+  let events!: ExecutorEvents
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((r) => (markFirstStarted = r))
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      launchedSpecs.push(spec)
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      if (launchedSpecs.length === 1) {
+        markFirstStarted()
+      } else if (launchedSpecs.length === 2) {
+        markSecondStarted()
+      }
+    },
+    async cancel(assignmentId: string) {
+      cancelledIds.push(assignmentId)
+    },
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+
+  const h = await clientHub(t, { overrides: { executor } })
+  const debugToken = h.hub.users.add('redirect-debug', { scope: 'readonly_debug' })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Update billing service',
+    requestId: 'redirect-ask-1',
+  })
+  assert.equal(asked.status, 200)
+  await firstStarted
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+  const firstAssignmentId = launchedSpecs[0].assignmentId
+
+  // No queued inputs yet -> 409 NO_PENDING_INPUTS.
+  const emptyRedirect = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(emptyRedirect.status, 409)
+  assert.equal(emptyRedirect.body.code, 'NO_PENDING_INPUTS')
+
+  // Authz checks.
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId }, h.tokens.bob)).status, 403)
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId }, debugToken)).status, 403)
+  assert.equal((await h.call('/api/v1/inputs/redirect', { ticketId: 'T-missing' })).status, 404)
+
+  // Queue a correction while the first turn is running.
+  const queued = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Stop editing billing.ts and fix auth.ts instead',
+    requestId: 'redirect-reply-1',
+  })
+  assert.equal(queued.status, 200)
+
+  // Trigger interrupt-and-redirect.
+  const redirected = await h.call('/api/v1/inputs/redirect', {
+    ticketId,
+    reason: 'wrong module',
+  })
+  assert.equal(redirected.status, 200)
+  assert.equal(redirected.body.status, 'redirected')
+  await secondStarted
+
+  // First assignment was canceled, ticket was NOT parked in stopped, and second turn resumed the same session.
+  assert.deepEqual(cancelledIds, [firstAssignmentId])
+  assert.equal(launchedSpecs.length, 2)
+  const secondSpec = launchedSpecs[1]
+  assert.equal(secondSpec.resumeRef, `sess-${firstAssignmentId}`)
+  assert.ok(
+    secondSpec.context.some(
+      (item) => item.text === 'Stop editing billing.ts and fix auth.ts instead',
+    ),
+  )
+  const view = h.hub.ticket(ticketId)
+  assert.equal(view?.phase, 'working')
+  assert.notEqual(view?.statusReason, 'stopped')
+
+  // Finish redirected turn and verify ended ticket rejects redirect with 409.
+  events.report(secondSpec.assignmentId, { status: 'ready', summary: 'Fixed auth.ts' })
+  events.ended(secondSpec.assignmentId, { reason: 'turn_end' })
+  await h.hub.drain()
+  const endedRedirect = await h.call('/api/v1/inputs/redirect', { ticketId })
+  assert.equal(endedRedirect.status, 409)
+  assert.equal(endedRedirect.body.code, 'TICKET_ALREADY_ENDED')
+})

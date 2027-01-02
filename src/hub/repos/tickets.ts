@@ -595,6 +595,58 @@ export function bindInputsToAssignment(db: Db, inputIds: number[], assignmentId:
   }
 }
 
+export function getTicketInputById(
+  db: Db,
+  ticketId: string,
+  inputId: number,
+):
+  | { id: number; item: ContextItem; triggerId: string | null; assignmentId: string | null }
+  | undefined {
+  const row = db
+    .prepare('SELECT id, item, trigger_id, assignment_id FROM input WHERE id = ? AND ticket_id = ?')
+    .get(inputId, ticketId) as
+    | { id: number; item: string; trigger_id: string | null; assignment_id: string | null }
+    | undefined
+  if (!row) return undefined
+  return {
+    id: row.id,
+    item: JSON.parse(row.item) as ContextItem,
+    triggerId: row.trigger_id,
+    assignmentId: row.assignment_id,
+  }
+}
+
+export function updatePendingTicketInput(
+  db: Db,
+  ticketId: string,
+  inputId: number,
+  text: string,
+): 'updated' | 'already_bound' | 'not_found' {
+  const existing = getTicketInputById(db, ticketId, inputId)
+  if (!existing) return 'not_found'
+  if (existing.assignmentId !== null) return 'already_bound'
+  const nextItem: ContextItem = { ...existing.item, text }
+  const res = db
+    .prepare('UPDATE input SET item = ? WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL')
+    .run(JSON.stringify(nextItem), inputId, ticketId)
+  if (Number(res.changes) > 0) return 'updated'
+  const after = getTicketInputById(db, ticketId, inputId)
+  return after ? 'already_bound' : 'not_found'
+}
+
+export function deletePendingTicketInput(
+  db: Db,
+  ticketId: string,
+  inputId: number,
+): 'deleted' | 'already_bound' | 'not_found' {
+  const res = db
+    .prepare('DELETE FROM input WHERE id = ? AND ticket_id = ? AND assignment_id IS NULL')
+    .run(inputId, ticketId)
+  if (Number(res.changes) > 0) return 'deleted'
+  const after = getTicketInputById(db, ticketId, inputId)
+  return after ? 'already_bound' : 'not_found'
+}
+
 export function hasHumanInputAfterAssignmentRowid(
   db: Db,
   ticketId: string,

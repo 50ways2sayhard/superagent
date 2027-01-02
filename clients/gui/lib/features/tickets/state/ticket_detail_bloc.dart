@@ -159,6 +159,8 @@ class TicketDetailState extends Equatable {
   final bool isLoading;
   final bool stopping;
   final bool retrying;
+  final bool redirecting;
+  final Set<String> mutatingQueuedInputIds;
   final List<TicketCheckpointView> checkpoints;
   final bool checkpointsIsGitWorkspace;
   final bool checkpointsHasUncommittedChanges;
@@ -220,6 +222,8 @@ class TicketDetailState extends Equatable {
     this.isLoading = false,
     this.stopping = false,
     this.retrying = false,
+    this.redirecting = false,
+    this.mutatingQueuedInputIds = const {},
     this.checkpoints = const [],
     this.checkpointsIsGitWorkspace = true,
     this.checkpointsHasUncommittedChanges = false,
@@ -325,6 +329,8 @@ class TicketDetailState extends Equatable {
     bool? isLoading,
     bool? stopping,
     bool? retrying,
+    bool? redirecting,
+    Set<String>? mutatingQueuedInputIds,
     List<TicketCheckpointView>? checkpoints,
     bool? checkpointsIsGitWorkspace,
     bool? checkpointsHasUncommittedChanges,
@@ -444,6 +450,9 @@ class TicketDetailState extends Equatable {
       isLoading: isLoading ?? this.isLoading,
       stopping: stopping ?? this.stopping,
       retrying: retrying ?? this.retrying,
+      redirecting: redirecting ?? this.redirecting,
+      mutatingQueuedInputIds:
+          mutatingQueuedInputIds ?? this.mutatingQueuedInputIds,
       checkpoints: checkpoints ?? this.checkpoints,
       checkpointsIsGitWorkspace:
           checkpointsIsGitWorkspace ?? this.checkpointsIsGitWorkspace,
@@ -511,6 +520,8 @@ class TicketDetailState extends Equatable {
     isLoading,
     stopping,
     retrying,
+    redirecting,
+    mutatingQueuedInputIds,
     checkpoints,
     checkpointsIsGitWorkspace,
     checkpointsHasUncommittedChanges,
@@ -656,6 +667,56 @@ final class TicketStopRequested extends TicketDetailEvent {
 
   @override
   List<Object?> get props => [ticketId, reason];
+}
+
+final class TicketQueuedInputUpdateRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String inputId;
+  final String text;
+
+  const TicketQueuedInputUpdateRequested({
+    required this.ticketId,
+    required this.inputId,
+    required this.text,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, inputId, text];
+}
+
+final class TicketQueuedInputCancelRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String inputId;
+
+  const TicketQueuedInputCancelRequested({
+    required this.ticketId,
+    required this.inputId,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, inputId];
+}
+
+final class TicketInterruptAndRedirectRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? reason;
+
+  const TicketInterruptAndRedirectRequested({
+    required this.ticketId,
+    this.reason,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, reason];
+}
+
+final class TicketInputsRefreshRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketInputsRefreshRequested(this.ticketId);
+
+  @override
+  List<Object?> get props => [ticketId];
 }
 
 final class TicketRetryRequested extends TicketDetailEvent {
@@ -1135,6 +1196,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<_DeliverableSearchExecuted>(_onDeliverableSearchExecuted);
     on<DeliverableBodyRequested>(_onDeliverableBodyRequested);
     on<TicketStopRequested>(_onStopRequested);
+    on<TicketQueuedInputUpdateRequested>(_onQueuedInputUpdateRequested);
+    on<TicketQueuedInputCancelRequested>(_onQueuedInputCancelRequested);
+    on<TicketInterruptAndRedirectRequested>(_onInterruptAndRedirectRequested);
+    on<TicketInputsRefreshRequested>(_onInputsRefreshRequested);
     on<TicketRetryRequested>(_onRetryRequested);
     on<TicketRunDetailRequested>(_onRunDetailRequested);
     on<TicketRunStreamRequested>(_onRunStreamRequested);
@@ -1226,13 +1291,21 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       changeFilter: (event) =>
           _deliverableChangeKinds.contains(event.kind) ||
           event.kind.startsWith('plan.artifact') ||
-          event.kind == 'ticket.todos',
+          event.kind == 'ticket.todos' ||
+          event.kind == 'ticket.inputs',
       onChange: (event, session) {
         if (isClosed) return;
         if (event.kind == 'ticket.todos') {
           final targetId = event.ticketId;
           if (targetId != null && targetId == state.openTicketId) {
             add(TicketTodosRefreshRequested(targetId));
+          }
+          return;
+        }
+        if (event.kind == 'ticket.inputs') {
+          final targetId = event.ticketId;
+          if (targetId != null && targetId == state.openTicketId) {
+            add(TicketInputsRefreshRequested(targetId));
           }
           return;
         }
@@ -2050,6 +2123,170 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     } catch (e) {
       emit(state.copyWith(stopping: false));
       _reportError(e, '停止工单失败');
+    }
+  }
+
+  Future<void> _refreshInputsAfterMutation(
+    TicketRepository active,
+    String ticketId,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    try {
+      final conv = await active.messages(ticketId);
+      if (isClosed || state.openTicketId != ticketId) return;
+      _inputsCursors[ticketId] = inputCursorFor(conv.inputs);
+      emit(state.copyWith(inputs: conv.inputs));
+    } catch (_) {}
+  }
+
+  Future<void> _onInputsRefreshRequested(
+    TicketInputsRefreshRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null || state.openTicketId != event.ticketId) return;
+    await _refreshInputsAfterMutation(active, event.ticketId, emit);
+  }
+
+  Future<void> _onQueuedInputUpdateRequested(
+    TicketQueuedInputUpdateRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    if (state.mutatingQueuedInputIds.contains(event.inputId)) return;
+    final trimmed = event.text.trim();
+    if (trimmed.isEmpty) return;
+    emit(
+      state.copyWith(
+        mutatingQueuedInputIds: {
+          ...state.mutatingQueuedInputIds,
+          event.inputId,
+        },
+      ),
+    );
+    try {
+      final inputs = await active.updateQueuedInput(
+        ticketId: event.ticketId,
+        inputId: event.inputId,
+        text: trimmed,
+      );
+      if (isClosed) return;
+      final nextMutating = Set<String>.from(state.mutatingQueuedInputIds)
+        ..remove(event.inputId);
+      if (state.openTicketId == event.ticketId) {
+        _inputsCursors[event.ticketId] = inputCursorFor(inputs);
+        emit(
+          state.copyWith(inputs: inputs, mutatingQueuedInputIds: nextMutating),
+        );
+      } else {
+        emit(state.copyWith(mutatingQueuedInputIds: nextMutating));
+      }
+    } catch (e) {
+      if (isClosed) return;
+      final nextMutating = Set<String>.from(state.mutatingQueuedInputIds)
+        ..remove(event.inputId);
+      emit(state.copyWith(mutatingQueuedInputIds: nextMutating));
+      if (e is SuperAgentApiException && e.status == 409) {
+        await Future.wait([
+          _board.refresh(active),
+          if (state.openTicketId == event.ticketId)
+            _refreshInputsAfterMutation(active, event.ticketId, emit),
+        ]);
+        _connection.reportError('该排队消息已被当前轮次读取，已刷新排队列表');
+      } else {
+        _reportError(e, '更新排队消息失败');
+      }
+    }
+  }
+
+  Future<void> _onQueuedInputCancelRequested(
+    TicketQueuedInputCancelRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    if (state.mutatingQueuedInputIds.contains(event.inputId)) return;
+    emit(
+      state.copyWith(
+        mutatingQueuedInputIds: {
+          ...state.mutatingQueuedInputIds,
+          event.inputId,
+        },
+      ),
+    );
+    try {
+      final inputs = await active.cancelQueuedInput(
+        ticketId: event.ticketId,
+        inputId: event.inputId,
+      );
+      if (isClosed) return;
+      final nextMutating = Set<String>.from(state.mutatingQueuedInputIds)
+        ..remove(event.inputId);
+      if (state.openTicketId == event.ticketId) {
+        _inputsCursors[event.ticketId] = inputCursorFor(inputs);
+        emit(
+          state.copyWith(inputs: inputs, mutatingQueuedInputIds: nextMutating),
+        );
+      } else {
+        emit(state.copyWith(mutatingQueuedInputIds: nextMutating));
+      }
+    } catch (e) {
+      if (isClosed) return;
+      final nextMutating = Set<String>.from(state.mutatingQueuedInputIds)
+        ..remove(event.inputId);
+      emit(state.copyWith(mutatingQueuedInputIds: nextMutating));
+      if (e is SuperAgentApiException && e.status == 409) {
+        await Future.wait([
+          _board.refresh(active),
+          if (state.openTicketId == event.ticketId)
+            _refreshInputsAfterMutation(active, event.ticketId, emit),
+        ]);
+        _connection.reportError('该排队消息已被当前轮次读取，已刷新排队列表');
+      } else {
+        _reportError(e, '移除排队消息失败');
+      }
+    }
+  }
+
+  Future<void> _onInterruptAndRedirectRequested(
+    TicketInterruptAndRedirectRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null || state.redirecting) return;
+    emit(state.copyWith(redirecting: true));
+    try {
+      final inputs = await active.interruptAndRedirectTicket(
+        ticketId: event.ticketId,
+        reason: event.reason,
+      );
+      if (isClosed) return;
+      if (state.openTicketId == event.ticketId) {
+        _inputsCursors[event.ticketId] = inputCursorFor(inputs);
+        emit(state.copyWith(inputs: inputs));
+      }
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
+      if (!isClosed) {
+        emit(state.copyWith(redirecting: false));
+      }
+    } catch (e) {
+      if (isClosed) return;
+      emit(state.copyWith(redirecting: false));
+      if (e is SuperAgentApiException && e.status == 409) {
+        await Future.wait([
+          _board.refresh(active),
+          if (state.openTicketId == event.ticketId)
+            _refreshInputsAfterMutation(active, event.ticketId, emit),
+        ]);
+        _connection.reportError('排队消息已被当前轮次读取，已刷新排队列表');
+      } else {
+        _reportError(e, '中断并立即发送失败');
+      }
     }
   }
 
@@ -2974,8 +3211,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final pollActivityAfter = firstRunningId != null
             ? (firstRunningId - 1).clamp(0, firstRunningId)
             : (state.activity.isEmpty ? 0 : state.activity.last.id);
+        final hasQueuedInputs = state.inputs.any(
+          (i) => i.assignmentId == null && i.id.startsWith('input:'),
+        );
         final needsFullInputs =
-            state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId);
+            hasQueuedInputs ||
+            (state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId));
         final stateInputCursor = inputCursorFor(state.inputs);
         final storedInputCursor = _inputsCursors[ticketId] ?? 0;
         final pollInputsAfter = stateInputCursor > storedInputCursor
@@ -3021,7 +3262,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             snap.statusReason != null &&
             snap.statusReason != state.ticket?.statusReason;
         var inputs = snap.inputs != null
-            ? upsertInputList(state.inputs, snap.inputs!)
+            ? (needsFullInputs
+                  ? List<TicketInput>.unmodifiable(snap.inputs!)
+                  : upsertInputList(state.inputs, snap.inputs!))
             : state.inputs;
         if (snap.inputs != null) {
           var nextInputCursor = inputCursorFor(inputs);

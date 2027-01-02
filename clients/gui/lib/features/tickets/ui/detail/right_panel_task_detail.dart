@@ -29,6 +29,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
+import 'queued_followup_tray.dart';
 import 'ticket_session_progress.dart';
 import 'workspace_todo_checklist.dart';
 
@@ -84,6 +85,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
   // recompute when inputs are unchanged.
   String? _cachedItemsTicketId;
   String? _cachedItemsTicketRole;
+  bool? _cachedItemsWorking;
   List<TicketInput>? _cachedInputs;
   List<TicketMessage>? _cachedMessages;
   List<ConversationItemView>? _cachedConversationItems;
@@ -227,24 +229,33 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final ticket = widget.ticket;
     final inputs = widget.detail.inputs;
     final messages = widget.detail.messages;
+    final isWorking = ticket.phase.isWorking;
     final cached = _cachedItems;
     if (cached != null &&
         _cachedItemsTicketId == ticket.id &&
         _cachedItemsTicketRole == ticket.role &&
+        _cachedItemsWorking == isWorking &&
         identical(_cachedInputs, inputs) &&
         identical(_cachedMessages, messages) &&
         identical(_cachedConversationItems, conversationItems)) {
       return cached;
     }
     widget.onProjectItemsComputed?.call();
+    final timelineInputs = isWorking
+        ? [
+            for (final i in inputs)
+              if (i.assignmentId != null || !i.id.startsWith('input:')) i,
+          ]
+        : inputs;
     final projected = projectTaskDetailItems(
       ticket: ticket,
-      inputs: inputs,
+      inputs: timelineInputs,
       messages: messages,
       conversationItems: conversationItems,
     );
     _cachedItemsTicketId = ticket.id;
     _cachedItemsTicketRole = ticket.role;
+    _cachedItemsWorking = isWorking;
     _cachedInputs = inputs;
     _cachedMessages = messages;
     _cachedConversationItems = conversationItems;
@@ -804,6 +815,38 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
           ),
         ),
         if (t.phase.needsPerson) AttentionDecisionBar(ticket: t),
+        if (t.phase.isWorking)
+          Builder(
+            builder: (ctx) {
+              final queuedInputs = [
+                for (final i in detail.inputs)
+                  if (i.assignmentId == null && i.id.startsWith('input:')) i,
+              ];
+              if (queuedInputs.isEmpty) return const SizedBox.shrink();
+              return QueuedFollowupTray(
+                ticketId: t.id,
+                inputs: queuedInputs,
+                mutatingInputIds: detail.mutatingQueuedInputIds,
+                redirecting: detail.redirecting,
+                onUpdate: (inputId, text) => ctx.read<TicketDetailBloc>().add(
+                  TicketQueuedInputUpdateRequested(
+                    ticketId: t.id,
+                    inputId: inputId,
+                    text: text,
+                  ),
+                ),
+                onCancel: (inputId) => ctx.read<TicketDetailBloc>().add(
+                  TicketQueuedInputCancelRequested(
+                    ticketId: t.id,
+                    inputId: inputId,
+                  ),
+                ),
+                onInterruptAndRedirect: () => ctx.read<TicketDetailBloc>().add(
+                  TicketInterruptAndRedirectRequested(ticketId: t.id),
+                ),
+              );
+            },
+          ),
         Container(
           decoration: BoxDecoration(
             border: Border(
@@ -821,11 +864,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             maxWidth: double.infinity,
             destinationBadge: t.id,
             destinationMeta: t.role,
-            destinationNote: '回复将发送到此任务',
+            destinationNote: t.phase.isWorking ? '消息将排队等待下一轮执行' : '回复将发送到此任务',
             hintOverride: t.phase.isArchived
                 ? '工单已归档，发送消息即可取消归档并继续…'
                 : t.phase.isInactive
                 ? '输入消息以重开并继续（Enter 发送 · Shift+Enter 换行）…'
+                : t.phase.isWorking
+                ? '消息将排队等待下一轮执行（Enter 排队 · Shift+Enter 换行）…'
                 : '回复此任务（Enter 发送 · Shift+Enter 换行）…',
             onJumpToMessage: (targetId) => _scrollCoordinator.jumpToMessage(
               context,

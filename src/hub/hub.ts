@@ -143,8 +143,10 @@ import { failEval, runEval, runTitle } from './engine/eval.ts'
 import { setTicketDependencies, startBacklogTicket } from './engine/dependencies.ts'
 import {
   archiveTicket,
+  cancelPendingInput,
   closeTicket,
   executorEvents,
+  interruptAndRedirect,
   reconcile,
   reopenTicket,
   retryTicket,
@@ -155,6 +157,7 @@ import {
   stopTicket,
   sweepAutoArchive,
   unarchiveTicket,
+  updatePendingInput,
 } from './engine/assignments.ts'
 import {
   diffTicketCheckpoint,
@@ -1052,6 +1055,22 @@ export interface Hub extends Inspector {
     by: { login: string; admin: boolean },
     reason?: string,
   ): ReturnType<typeof stopTicket>
+  updatePendingInput(
+    ticketId: string,
+    inputId: number,
+    text: string,
+    by: { login: string; admin: boolean },
+  ): ReturnType<typeof updatePendingInput>
+  cancelPendingInput(
+    ticketId: string,
+    inputId: number,
+    by: { login: string; admin: boolean },
+  ): ReturnType<typeof cancelPendingInput>
+  interruptAndRedirect(
+    ticketId: string,
+    by: { login: string; admin: boolean },
+    reason?: string,
+  ): ReturnType<typeof interruptAndRedirect>
   retryTicket(
     ticketId: string,
     by: { login: string; admin: boolean },
@@ -1899,6 +1918,7 @@ export function openHub(opts: HubOptions): Hub {
             excludeKinds: SLOW_EXCLUDE_KINDS,
             skipRelay: activeRelays > 0,
             shouldSkip: (e) => {
+              if (e.kind === 'launch' && activeCancelTasks.size > 0) return true
               const key = sessionKeyForEffect(e.kind, e.payload)
               if (key && activeSessionKeys.has(key)) return true
               return isWorkerReportWaitingForEnd(e.kind, e.payload)
@@ -2119,6 +2139,30 @@ export function openHub(opts: HubOptions): Hub {
   const stop = (ticketId: string, by: { login: string; admin: boolean }, reason?: string) => {
     const r = stopTicket(c, ticketId, by, reason)
     kick()
+    return r
+  }
+  const updateInput = (
+    ticketId: string,
+    inputId: number,
+    text: string,
+    by: { login: string; admin: boolean },
+  ) => {
+    const r = updatePendingInput(c, ticketId, inputId, text, by)
+    if (r === 'updated') kick()
+    return r
+  }
+  const cancelInput = (
+    ticketId: string,
+    inputId: number,
+    by: { login: string; admin: boolean },
+  ) => {
+    const r = cancelPendingInput(c, ticketId, inputId, by)
+    if (r === 'deleted') kick()
+    return r
+  }
+  const redirect = (ticketId: string, by: { login: string; admin: boolean }, reason?: string) => {
+    const r = interruptAndRedirect(c, ticketId, by, reason)
+    if (r === 'redirected') kick()
     return r
   }
   const retry = (
@@ -3979,6 +4023,9 @@ export function openHub(opts: HubOptions): Hub {
     saveIntegration,
     deleteIntegration,
     stopTicket: stop,
+    updatePendingInput: updateInput,
+    cancelPendingInput: cancelInput,
+    interruptAndRedirect: redirect,
     retryTicket: retry,
     closeTicket: close,
     reopenTicket: (ticketId: string, by: { login: string; admin: boolean }, thread: string) =>
@@ -4578,6 +4625,9 @@ export function openHub(opts: HubOptions): Hub {
   return {
     receive: (event) => receive(c, event),
     stopTicket: stop,
+    updatePendingInput: updateInput,
+    cancelPendingInput: cancelInput,
+    interruptAndRedirect: redirect,
     retryTicket: retry,
     closeTicket: close,
     archiveTicket: archive,
