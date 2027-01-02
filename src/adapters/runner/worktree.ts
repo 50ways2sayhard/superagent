@@ -18,6 +18,7 @@ import fsPromises, {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { SAFE_GIT_CONFIG_ARGS } from '../../protocol/git-diff.ts'
 import type { ProjectWorkspace } from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 import { computeWorkingTreeSha, restoreTreeToWorkspace } from './checkpoints.ts'
@@ -231,7 +232,7 @@ export function bareMirrorDirFor(workRoot: string, gitUrl: string): string {
 }
 
 async function runGit(args: string[], cwd?: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_CONFIG_ARGS, ...args], {
     ...(cwd ? { cwd } : {}),
     env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' },
   })

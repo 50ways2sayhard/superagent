@@ -19,6 +19,7 @@ import {
 } from '../../protocol/assignment.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
 import type { ControlConfirmMode } from '../../hub/control/proposals.ts'
+import { resolveProjectGithubRepo } from '../../adapters/issues/service.ts'
 import { fail, requireNonEmpty, type ClientApiDeps, type RouteDef } from './types.ts'
 
 function parseMainSessionModelInput(raw: any): MainSessionModel {
@@ -260,25 +261,32 @@ function parseRoleInput(raw: any, d: Pick<ClientApiDeps, 'profiles' | 'modelCata
 
 function serializeProjects(projects: ProjectConfig[]) {
   return {
-    projects: projects.map((p) => ({
-      ...(p.id ? { id: p.id } : {}),
-      name: p.name,
-      kind: p.kind,
-      ...(p.path ? { path: p.path } : {}),
-      ...(p.gitUrl ? { gitUrl: p.gitUrl } : {}),
-      ...(p.branch ? { branch: p.branch } : {}),
-      ...(p.isolation ? { isolation: p.isolation } : {}),
-      ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
-      ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
-      ...(p.description ? { description: p.description } : {}),
-      ...(p.githubRepo ? { githubRepo: p.githubRepo } : {}),
-      ...(p.linearTeamKey ? { linearTeamKey: p.linearTeamKey } : {}),
-    })),
+    projects: projects.map((p) => {
+      const maskedEnv = maskProfileEnv(p.env)
+      const resolvedGithubRepo = resolveProjectGithubRepo(p)
+      return {
+        ...(p.id ? { id: p.id } : {}),
+        name: p.name,
+        kind: p.kind,
+        ...(p.path ? { path: p.path } : {}),
+        ...(p.gitUrl ? { gitUrl: p.gitUrl } : {}),
+        ...(p.branch ? { branch: p.branch } : {}),
+        ...(p.isolation ? { isolation: p.isolation } : {}),
+        ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
+        ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
+        ...(p.description ? { description: p.description } : {}),
+        ...(p.githubRepo ? { githubRepo: p.githubRepo } : {}),
+        ...(resolvedGithubRepo ? { resolvedGithubRepo } : {}),
+        ...(p.linearTeamKey ? { linearTeamKey: p.linearTeamKey } : {}),
+        ...(maskedEnv ? { env: maskedEnv } : {}),
+      }
+    }),
   }
 }
 
 function parseProjectInput(raw: any): ProjectConfig {
   const id = typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim() : undefined
+  const name = typeof raw?.name === 'string' ? raw.name.trim() : ''
   const gitUrl =
     typeof (raw?.gitUrl ?? raw?.git_url) === 'string'
       ? String(raw.gitUrl ?? raw.git_url).trim()
@@ -308,9 +316,10 @@ function parseProjectInput(raw: any): ProjectConfig {
       ? linearTeamKeyRaw.trim()
       : undefined
   const path = typeof raw?.path === 'string' ? raw.path.trim() : ''
+  const env = parseProfileEnv(raw?.env, `project ${name || '(unnamed)'}: env`)
   return {
     ...(id ? { id } : {}),
-    name: typeof raw?.name === 'string' ? raw.name.trim() : '',
+    name,
     kind: String(raw?.kind ?? '').trim() as ProjectConfig['kind'],
     ...(path ? { path } : {}),
     ...(gitUrl ? { gitUrl } : {}),
@@ -321,6 +330,7 @@ function parseProjectInput(raw: any): ProjectConfig {
     ...(description ? { description } : {}),
     ...(githubRepo ? { githubRepo } : {}),
     ...(linearTeamKey ? { linearTeamKey } : {}),
+    ...(env ? { env } : {}),
   }
 }
 
@@ -571,39 +581,63 @@ export const governanceRoutes: Record<string, RouteDef> = {
       const current = d.projects ?? []
       let next: ProjectConfig[]
       let renamed: { from: string; to: string } | undefined
-      if (Array.isArray(b.projects)) {
-        next = b.projects.map(parseProjectInput)
-      } else if (
-        (typeof b.deleteId === 'string' && b.deleteId.trim()) ||
-        (typeof b.delete === 'string' && b.delete.trim())
-      ) {
-        const targetId = typeof b.deleteId === 'string' ? b.deleteId.trim() : ''
-        const target = typeof b.delete === 'string' ? b.delete.trim() : ''
-        const matchIdx = current.findIndex(
-          (p) =>
-            (targetId && p.id === targetId) || (target && (p.id === target || p.name === target)),
-        )
-        if (matchIdx < 0) return fail(404, `no such project ${targetId || target}`)
-        next = current.filter((_, i) => i !== matchIdx)
-      } else if (b.project && typeof b.project === 'object') {
-        const parsed = parseProjectInput(b.project)
-        const renameFrom =
-          typeof b.renameFrom === 'string' && b.renameFrom.trim() ? b.renameFrom.trim() : ''
-        let idx = parsed.id ? current.findIndex((p) => p.id === parsed.id) : -1
-        if (idx < 0) {
-          const replaceTarget = renameFrom || parsed.name
-          idx = current.findIndex((p) => p.name === replaceTarget)
-        }
-        const entry: ProjectConfig =
-          idx >= 0 && !parsed.id && current[idx].id ? { ...parsed, id: current[idx].id } : parsed
-        if (idx >= 0 && current[idx].name !== entry.name) {
-          renamed = { from: current[idx].name, to: entry.name }
-        }
-        next = idx >= 0 ? current.map((p, i) => (i === idx ? entry : p)) : [...current, entry]
-      } else {
-        return fail(400, 'project, projects, or delete is required')
-      }
       try {
+        if (Array.isArray(b.projects)) {
+          next = b.projects.map((rawProject: any) => {
+            const parsed = parseProjectInput(rawProject)
+            const existing =
+              (parsed.id ? current.find((p) => p.id === parsed.id) : undefined) ??
+              current.find((p) => p.name === parsed.name)
+            const mergedEnv = mergeMaskedProfileEnv(
+              parsed.env,
+              existing?.env,
+              `project ${parsed.name || '(unnamed)'}`,
+            )
+            return {
+              ...parsed,
+              ...(mergedEnv ? { env: mergedEnv } : { env: undefined }),
+            }
+          })
+        } else if (
+          (typeof b.deleteId === 'string' && b.deleteId.trim()) ||
+          (typeof b.delete === 'string' && b.delete.trim())
+        ) {
+          const targetId = typeof b.deleteId === 'string' ? b.deleteId.trim() : ''
+          const target = typeof b.delete === 'string' ? b.delete.trim() : ''
+          const matchIdx = current.findIndex(
+            (p) =>
+              (targetId && p.id === targetId) || (target && (p.id === target || p.name === target)),
+          )
+          if (matchIdx < 0) return fail(404, `no such project ${targetId || target}`)
+          next = current.filter((_, i) => i !== matchIdx)
+        } else if (b.project && typeof b.project === 'object') {
+          const parsed = parseProjectInput(b.project)
+          const renameFrom =
+            typeof b.renameFrom === 'string' && b.renameFrom.trim() ? b.renameFrom.trim() : ''
+          let idx = parsed.id ? current.findIndex((p) => p.id === parsed.id) : -1
+          if (idx < 0) {
+            const replaceTarget = renameFrom || parsed.name
+            idx = current.findIndex((p) => p.name === replaceTarget)
+          }
+          const existing = idx >= 0 ? current[idx] : undefined
+          const mergedEnv = mergeMaskedProfileEnv(
+            parsed.env,
+            existing?.env,
+            `project ${parsed.name || renameFrom || '(unnamed)'}`,
+          )
+          const baseEntry: ProjectConfig =
+            idx >= 0 && !parsed.id && current[idx].id ? { ...parsed, id: current[idx].id } : parsed
+          const entry: ProjectConfig = {
+            ...baseEntry,
+            ...(mergedEnv ? { env: mergedEnv } : { env: undefined }),
+          }
+          if (idx >= 0 && current[idx].name !== entry.name) {
+            renamed = { from: current[idx].name, to: entry.name }
+          }
+          next = idx >= 0 ? current.map((p, i) => (i === idx ? entry : p)) : [...current, entry]
+        } else {
+          return fail(400, 'project, projects, or delete is required')
+        }
         const updated = d.setProjects(user.login, next, renamed ? { renamed } : undefined)
         const warnings = updated
           .filter((p) => p.kind === 'local' && p.path)
@@ -739,6 +773,14 @@ export const governanceRoutes: Record<string, RouteDef> = {
       skills: d.listSkills?.() ?? [],
       reloadable: Boolean(d.reloadSkills),
     }),
+  },
+  'governance/summary': {
+    run: async (d, user) => {
+      if (!d.governanceSummary) {
+        return fail(501, 'governance summary is not enabled on this hub')
+      }
+      return d.governanceSummary(user)
+    },
   },
   'skills/file': {
     run: async (d, _u, b) => {
