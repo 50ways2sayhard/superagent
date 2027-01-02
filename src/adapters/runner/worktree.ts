@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { SAFE_GIT_CONFIG_ARGS } from '../../protocol/git-diff.ts'
 import type { ProjectWorkspace } from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 import { computeWorkingTreeSha, restoreTreeToWorkspace } from './checkpoints.ts'
@@ -152,6 +153,13 @@ const repoLocks = new Map<string, Promise<void>>()
 // Lock ordering: always acquire withWorktreeLock outside withRepoLock.
 const worktreeLocks = new Map<string, Promise<void>>()
 
+// Tracks bare mirrors initialized in this process so steady-state callers avoid
+// acquiring withRepoLock just to check mirror readiness.
+const initializedMirrors = new Set<string>()
+
+// Single-flight map for concurrent `git fetch --prune origin` calls per mirrorDir.
+const inFlightFetches = new Map<string, Promise<void>>()
+
 export async function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return withKeyedLock(repoLocks, key, fn)
 }
@@ -224,11 +232,30 @@ export function bareMirrorDirFor(workRoot: string, gitUrl: string): string {
 }
 
 async function runGit(args: string[], cwd?: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_CONFIG_ARGS, ...args], {
     ...(cwd ? { cwd } : {}),
     env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' },
   })
   return stdout
+}
+
+async function runGitWithInput(args: string[], input: string, cwd?: string): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const child = execFile(
+      'git',
+      args,
+      {
+        ...(cwd ? { cwd } : {}),
+        env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' },
+      },
+      (err, stdout) => {
+        if (err) reject(err)
+        else resolvePromise(stdout)
+      },
+    )
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
+  })
 }
 
 async function gitSucceeds(args: string[], cwd?: string): Promise<boolean> {
@@ -238,6 +265,129 @@ async function gitSucceeds(args: string[], cwd?: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+// Probe multiple refs/revisions in a single git subprocess.
+async function probeGitRefs(
+  gitPrefixArgs: string[],
+  refs: string[],
+): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>()
+  const validCandidates: string[] = []
+  for (const ref of refs) {
+    if (!ref || /[\s\0]/.test(ref)) {
+      result.set(ref, false)
+    } else if (!result.has(ref)) {
+      result.set(ref, false)
+      validCandidates.push(ref)
+    }
+  }
+  if (validCandidates.length === 0) return result
+  try {
+    const out = await runGitWithInput(
+      [...gitPrefixArgs, 'cat-file', '--batch-check=%(objectname)'],
+      `${validCandidates.join('\n')}\n`,
+    )
+    const lines = out.split(/\r?\n/)
+    for (let i = 0; i < validCandidates.length; i++) {
+      const line = (lines[i] ?? '').trim()
+      result.set(validCandidates[i], /^[0-9a-f]{40,64}$/.test(line))
+    }
+  } catch {
+    // Leave probed entries as false on git failure.
+  }
+  return result
+}
+
+async function registerWorktreeNoCheckout(
+  gitPrefixArgs: string[],
+  worktreeRoot: string,
+  branch: string,
+  startPoint: string,
+  branchExists: boolean,
+): Promise<void> {
+  const addArgs = branchExists
+    ? [...gitPrefixArgs, 'worktree', 'add', '--no-checkout', '--', worktreeRoot, branch]
+    : [
+        ...gitPrefixArgs,
+        'worktree',
+        'add',
+        '--no-checkout',
+        '-b',
+        branch,
+        '--',
+        worktreeRoot,
+        startPoint,
+      ]
+
+  try {
+    await runGit(addArgs)
+  } catch (firstError) {
+    if (await isGitWorktreeDir(worktreeRoot)) {
+      throw firstError
+    }
+    // Skip unconditional prune on the happy path; prune once and retry on stale-worktree failure.
+    await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
+    await runGit(addArgs)
+  }
+}
+
+async function checkoutWorktreeOrCleanup(
+  gitPrefixArgs: string[],
+  lockKey: string,
+  worktreeRoot: string,
+): Promise<void> {
+  try {
+    await runGit(['-C', worktreeRoot, 'checkout', '--force'])
+  } catch (e) {
+    await removeTree(worktreeRoot).catch(() => {})
+    await withRepoLock(lockKey, async () => {
+      await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
+    }).catch(() => {})
+    throw e
+  }
+}
+
+async function ensureBareMirror(mirrorDir: string, gitUrl: string): Promise<void> {
+  if (initializedMirrors.has(mirrorDir) && (await pathExists(join(mirrorDir, 'HEAD')))) {
+    return
+  }
+  await withRepoLock(mirrorDir, async () => {
+    if (await pathExists(join(mirrorDir, 'HEAD'))) {
+      initializedMirrors.add(mirrorDir)
+      return
+    }
+    if (await pathExists(mirrorDir)) await removeTree(mirrorDir)
+    await mkdir(dirname(mirrorDir), { recursive: true })
+    try {
+      await runGit(['clone', '--bare', '--', gitUrl, mirrorDir])
+      await runGit([
+        '--git-dir',
+        mirrorDir,
+        'config',
+        'remote.origin.fetch',
+        '+refs/heads/*:refs/remotes/origin/*',
+      ])
+      initializedMirrors.add(mirrorDir)
+    } catch (e) {
+      if (!(await pathExists(join(mirrorDir, 'HEAD')))) await removeTree(mirrorDir)
+      throw e
+    }
+  })
+}
+
+async function fetchMirror(mirrorDir: string): Promise<void> {
+  const existing = inFlightFetches.get(mirrorDir)
+  if (existing) return existing
+  const pending = withRepoLock(mirrorDir, async () => {
+    await runGit(['--git-dir', mirrorDir, 'fetch', '--prune', 'origin'])
+  }).finally(() => {
+    if (inFlightFetches.get(mirrorDir) === pending) {
+      inFlightFetches.delete(mirrorDir)
+    }
+  })
+  inFlightFetches.set(mirrorDir, pending)
+  return pending
 }
 
 export async function detectGitRoot(dir: string): Promise<string | null> {
@@ -532,66 +682,57 @@ export async function prepareLocalWorkspace(opts: {
       }
     }
 
-    const outcome = await withRepoLock(repoRoot, async () => {
-      if (await isGitWorktreeDir(worktreeRoot)) {
-        return { kind: 'existing' as const }
-      }
+    await prepareEmptyTargetDir(worktreeRoot)
+    await mkdir(dirname(worktreeRoot), { recursive: true })
 
-      const startPoint = ws.baseBranch ?? 'HEAD'
-      const hasStartPoint = await gitSucceeds(['-C', repoRoot, 'rev-parse', '--verify', startPoint])
-      if (!hasStartPoint) {
-        if (!ws.baseBranch) {
-          return {
-            kind: 'direct' as const,
-            result: {
-              dir,
-              created: false,
-              isolated: false,
-              warnings: [
-                `Repository ${repoRoot} has no commits yet; running directly in local directory.`,
-              ],
-            },
+    const startPoint = ws.baseBranch ?? 'HEAD'
+    const branch = worktreeBranchName(shortName)
+
+    let outcome:
+      | { kind: 'existing' }
+      | { kind: 'direct'; result: PreparedWorkspace }
+      | { kind: 'created' }
+    try {
+      outcome = await withRepoLock(repoRoot, async () => {
+        if (await isGitWorktreeDir(worktreeRoot)) {
+          return { kind: 'existing' as const }
+        }
+
+        const branchRef = `refs/heads/${branch}`
+        const probed = await probeGitRefs(['-C', repoRoot], [startPoint, branchRef])
+        if (!probed.get(startPoint)) {
+          if (!ws.baseBranch) {
+            return {
+              kind: 'direct' as const,
+              result: {
+                dir,
+                created: false,
+                isolated: false,
+                warnings: [
+                  `Repository ${repoRoot} has no commits yet; running directly in local directory.`,
+                ],
+              },
+            }
           }
+          throw new Error(`project ${ws.name}: baseBranch not found: ${ws.baseBranch}`)
         }
-        throw new Error(`project ${ws.name}: baseBranch not found: ${ws.baseBranch}`)
-      }
 
-      const warnings: string[] = []
-      const porcelain = (await runGit(['-C', repoRoot, 'status', '--porcelain'])).trim()
-      if (porcelain) {
-        warnings.push(
-          `Local checkout ${repoRoot} has uncommitted changes that are not included in the isolated worktree (branched from ${startPoint}).`,
+        await registerWorktreeNoCheckout(
+          ['-C', repoRoot],
+          worktreeRoot,
+          branch,
+          startPoint,
+          probed.get(branchRef) === true,
         )
+
+        return { kind: 'created' as const }
+      })
+    } catch (e) {
+      if (!(await isGitWorktreeDir(worktreeRoot))) {
+        await removeTree(worktreeRoot).catch(() => {})
       }
-
-      await gitSucceeds(['-C', repoRoot, 'worktree', 'prune'])
-      await prepareEmptyTargetDir(worktreeRoot)
-      await mkdir(dirname(worktreeRoot), { recursive: true })
-
-      const branch = worktreeBranchName(shortName)
-      const branchExists = await gitSucceeds([
-        '-C',
-        repoRoot,
-        'show-ref',
-        '--verify',
-        '--quiet',
-        `refs/heads/${branch}`,
-      ])
-      const addArgs = branchExists
-        ? ['-C', repoRoot, 'worktree', 'add', '--', worktreeRoot, branch]
-        : ['-C', repoRoot, 'worktree', 'add', '-b', branch, '--', worktreeRoot, startPoint]
-
-      try {
-        await runGit(addArgs)
-      } catch (e) {
-        if (!(await isGitWorktreeDir(worktreeRoot))) {
-          await removeTree(worktreeRoot)
-        }
-        throw e
-      }
-
-      return { kind: 'created' as const, warnings }
-    })
+      throw e
+    }
 
     if (outcome.kind === 'direct') {
       return outcome.result
@@ -605,35 +746,57 @@ export async function prepareLocalWorkspace(opts: {
       }
     }
 
+    const statusPromise = runGit([
+      '--no-optional-locks',
+      '-C',
+      repoRoot,
+      'status',
+      '--porcelain',
+    ]).catch(() => '')
+    await checkoutWorktreeOrCleanup(['-C', repoRoot], repoRoot, worktreeRoot)
+
+    const warnings: string[] = []
+    if ((await statusPromise).trim()) {
+      warnings.push(
+        `Local checkout ${repoRoot} has uncommitted changes that are not included in the isolated worktree (branched from ${startPoint}).`,
+      )
+    }
+
     await copyIncludes(repoRoot, worktreeRoot)
     return {
       dir: await resolveResultDir(worktreeRoot),
       created: true,
       isolated: true,
-      warnings: outcome.warnings,
+      warnings,
     }
   })
 }
 
-async function resolveMirrorStartPoint(mirrorDir: string, desiredBranch?: string): Promise<string> {
-  if (desiredBranch) {
-    for (const ref of [
-      `refs/remotes/origin/${desiredBranch}`,
-      `refs/heads/${desiredBranch}`,
-      desiredBranch,
-    ]) {
-      if (await gitSucceeds(['--git-dir', mirrorDir, 'rev-parse', '--verify', ref])) {
-        return ref
-      }
+async function resolveMirrorRefs(
+  mirrorDir: string,
+  branch: string,
+  desiredBranch?: string,
+): Promise<{ startPoint: string; branchExists: boolean }> {
+  const branchRef = `refs/heads/${branch}`
+  const startCandidates = desiredBranch
+    ? [`refs/remotes/origin/${desiredBranch}`, `refs/heads/${desiredBranch}`, desiredBranch]
+    : ['refs/remotes/origin/HEAD', 'HEAD']
+  const probed = await probeGitRefs(['--git-dir', mirrorDir], [...startCandidates, branchRef])
+
+  let startPoint: string | undefined
+  for (const ref of startCandidates) {
+    if (probed.get(ref)) {
+      startPoint = ref
+      break
     }
-    throw new Error(`branch not found in remote repository: ${desiredBranch}`)
   }
-  for (const ref of ['refs/remotes/origin/HEAD', 'HEAD']) {
-    if (await gitSucceeds(['--git-dir', mirrorDir, 'rev-parse', '--verify', ref])) {
-      return ref
+  if (!startPoint) {
+    if (desiredBranch) {
+      throw new Error(`branch not found in remote repository: ${desiredBranch}`)
     }
+    startPoint = 'HEAD'
   }
-  return 'HEAD'
+  return { startPoint, branchExists: probed.get(branchRef) === true }
 }
 
 export async function prepareGitWorkspace(opts: {
@@ -647,61 +810,53 @@ export async function prepareGitWorkspace(opts: {
   }
 
   const worktreeRoot = worktreeDirFor(workRoot, ws.name, shortName)
-  if (await isGitWorktreeDir(worktreeRoot)) {
-    return { dir: worktreeRoot, created: false, isolated: true, warnings: [] }
-  }
-
   const mirrorDir = bareMirrorDirFor(workRoot, ws.gitUrl)
-  return withRepoLock(mirrorDir, async () => {
+
+  return withWorktreeLock(resolve(worktreeRoot), async () => {
     if (await isGitWorktreeDir(worktreeRoot)) {
       return { dir: worktreeRoot, created: false, isolated: true, warnings: [] }
     }
 
-    if (!(await pathExists(join(mirrorDir, 'HEAD')))) {
-      if (await pathExists(mirrorDir)) await removeTree(mirrorDir)
-      await mkdir(dirname(mirrorDir), { recursive: true })
-      try {
-        await runGit(['clone', '--bare', '--', ws.gitUrl, mirrorDir])
-        await runGit([
-          '--git-dir',
-          mirrorDir,
-          'config',
-          'remote.origin.fetch',
-          '+refs/heads/*:refs/remotes/origin/*',
-        ])
-      } catch (e) {
-        if (!(await pathExists(join(mirrorDir, 'HEAD')))) await removeTree(mirrorDir)
-        throw e
-      }
-    }
+    await ensureBareMirror(mirrorDir, ws.gitUrl)
+    await fetchMirror(mirrorDir)
 
-    await runGit(['--git-dir', mirrorDir, 'fetch', '--prune', 'origin'])
-    const startPoint = await resolveMirrorStartPoint(mirrorDir, ws.baseBranch ?? ws.branch)
-
-    await gitSucceeds(['--git-dir', mirrorDir, 'worktree', 'prune'])
     await prepareEmptyTargetDir(worktreeRoot)
     await mkdir(dirname(worktreeRoot), { recursive: true })
 
     const branch = worktreeBranchName(shortName)
-    const branchExists = await gitSucceeds([
-      '--git-dir',
-      mirrorDir,
-      'show-ref',
-      '--verify',
-      '--quiet',
-      `refs/heads/${branch}`,
-    ])
-    const addArgs = branchExists
-      ? ['--git-dir', mirrorDir, 'worktree', 'add', '--', worktreeRoot, branch]
-      : ['--git-dir', mirrorDir, 'worktree', 'add', '-b', branch, '--', worktreeRoot, startPoint]
-
+    let outcome: { kind: 'existing' } | { kind: 'created' }
     try {
-      await runGit(addArgs)
+      outcome = await withRepoLock(mirrorDir, async () => {
+        if (await isGitWorktreeDir(worktreeRoot)) {
+          return { kind: 'existing' as const }
+        }
+
+        const { startPoint, branchExists } = await resolveMirrorRefs(
+          mirrorDir,
+          branch,
+          ws.baseBranch ?? ws.branch,
+        )
+        await registerWorktreeNoCheckout(
+          ['--git-dir', mirrorDir],
+          worktreeRoot,
+          branch,
+          startPoint,
+          branchExists,
+        )
+        return { kind: 'created' as const }
+      })
     } catch (e) {
-      if (!(await isGitWorktreeDir(worktreeRoot))) await removeTree(worktreeRoot)
+      if (!(await isGitWorktreeDir(worktreeRoot))) {
+        await removeTree(worktreeRoot).catch(() => {})
+      }
       throw e
     }
 
+    if (outcome.kind === 'existing') {
+      return { dir: worktreeRoot, created: false, isolated: true, warnings: [] }
+    }
+
+    await checkoutWorktreeOrCleanup(['--git-dir', mirrorDir], mirrorDir, worktreeRoot)
     return { dir: worktreeRoot, created: true, isolated: true, warnings: [] }
   })
 }
@@ -711,25 +866,22 @@ async function removeAndPruneWorktree(
   lockKey: string,
   worktreeDir: string,
 ): Promise<void> {
-  await withRepoLock(lockKey, async () => {
+  await withWorktreeLock(resolve(worktreeDir), async () => {
+    const gitdir = await worktreeGitDir(worktreeDir)
+    const isLocked = gitdir ? await pathExists(join(gitdir, 'locked')) : false
     if (await pathExists(worktreeDir)) {
-      const removed = await gitSucceeds([
-        ...gitPrefixArgs,
-        'worktree',
-        'remove',
-        '--force',
-        '--',
-        worktreeDir,
-      ])
-      if (!removed && (await pathExists(worktreeDir))) {
-        await removeTree(worktreeDir)
-      }
+      await removeTree(worktreeDir)
     }
-    await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
+    await withRepoLock(lockKey, async () => {
+      if (isLocked) {
+        await gitSucceeds([...gitPrefixArgs, 'worktree', 'unlock', '--', worktreeDir])
+      }
+      await gitSucceeds([...gitPrefixArgs, 'worktree', 'prune'])
+    })
   })
 }
 
-async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | null> {
+async function worktreeGitDir(worktreeDir: string): Promise<string | null> {
   const dotGit = join(worktreeDir, '.git')
   if (!(await pathExists(dotGit))) return null
   try {
@@ -737,7 +889,16 @@ async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | n
     const content = await readFile(dotGit, 'utf8')
     const match = /^gitdir:\s*(.+)$/m.exec(content)
     if (!match) return null
-    const gitdir = resolve(worktreeDir, match[1].trim())
+    return resolve(worktreeDir, match[1].trim())
+  } catch {
+    return null
+  }
+}
+
+async function commonGitDirFromWorktree(worktreeDir: string): Promise<string | null> {
+  const gitdir = await worktreeGitDir(worktreeDir)
+  if (!gitdir) return null
+  try {
     const commondirFile = join(gitdir, 'commondir')
     if (await pathExists(commondirFile)) {
       const rel = (await readFile(commondirFile, 'utf8')).trim()

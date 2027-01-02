@@ -3,7 +3,16 @@
 // materialized status transitions, Markdown export, project rename cascade, and Client API.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -74,8 +83,8 @@ class ScriptedMainSession implements MainSession {
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
   cards: RoleCard[] = []
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
@@ -83,7 +92,7 @@ class ScriptedRoleSessions implements RoleSessions {
   }
   async send(card: RoleCard): Promise<void> {
     this.cards.push(card)
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -299,7 +308,7 @@ test('end-to-end /plan drafting via Role tools, auto execution with dependency u
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const mode = engine.ticketMode?.(card.ticketId)
       if (mode === 'plan') {
@@ -341,7 +350,7 @@ test('end-to-end /plan drafting via Role tools, auto execution with dependency u
         assert.equal(patch.ok, true)
         const sub = engine.submitPlan!(card.ticketId, card.role)
         assert.equal(sub.ok, true)
-        const rep = engine.report(card.ticketId, card.role, {
+        const rep = await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Plan ready for review.',
         })
@@ -353,7 +362,7 @@ test('end-to-end /plan drafting via Role tools, auto execution with dependency u
       assert.ok(!('error' in ctx))
       // Verify plan blueprint was injected into execution ticket context
       assert.ok(ctx.inputs.some((i) => i.source === 'plan' && i.text.includes('Auth Refactor')))
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: `Completed ${card.ticketId}`,
         deliverable: { title: `Deliverable ${card.ticketId}`, body: 'All green' },
@@ -472,10 +481,10 @@ test('manual plan creation, backlog execution mode, start-backlog, needs_attenti
   let t = 1_700_000_000_000
   const agent = new ScriptedAgent(() => [])
   const runner = new Runner({ agents: { 'w-coder': agent }, profiles: PROFILES, workRoot })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       // Escalate as waiting to verify plan transitions to needs_attention (3)
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'waiting',
         summary: 'Need clarification from human',
       })
@@ -558,7 +567,7 @@ test('a Plan step ticket rejects ask_user_question so PlanSession mediates escal
   })
   let result: ReturnType<NonNullable<RoleEngine['askUserQuestion']>> | undefined
   let dispatched = false
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch' || dispatched) return
     dispatched = true
     result = engine.askUserQuestion!(card.ticketId, card.role, {
@@ -706,17 +715,17 @@ test('P3 Main Session Router: @plan:xxx evalContext, readPlan, executePlan with 
     },
   }
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' || card.kind === 'followup') {
       if (engine.ticketMode?.(card.ticketId) === 'plan') {
         engine.updatePlan!(card.ticketId, card.role, { bodyMarkdown: '# Revised Plan v2' })
         engine.submitPlan!(card.ticketId, card.role)
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Revised plan submitted',
         })
       } else {
-        engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Task done' })
+        await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Task done' })
       }
     }
   })
@@ -798,7 +807,7 @@ test('createPlan in a planning ticket reuses bound drafting plan 1:1 (empty and 
   })
   const observedPlanIds: number[] = []
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     const ctx = engine.ticketContext(card.ticketId)
     assert.ok(!('error' in ctx))
@@ -838,7 +847,7 @@ test('createPlan in a planning ticket reuses bound drafting plan 1:1 (empty and 
 
     const sub = engine.submitPlan!(card.ticketId, card.role)
     assert.equal(sub.ok, true)
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Plan ready' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Plan ready' })
   })
 
   const hub = openHub({
@@ -884,7 +893,7 @@ test('hub restart auto-recovers interrupted planning Role session and reuses the
   let initialPlanId = 0
 
   // Hub 1: Role starts planning (sessionStarted sets role_session_active:<ticketId>) and is killed before finishing.
-  const hangingRoleSessions = new ScriptedRoleSessions((engine, card) => {
+  const hangingRoleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     interruptedTicketId = card.ticketId
     const ctx = engine.ticketContext(card.ticketId)
@@ -929,7 +938,7 @@ test('hub restart auto-recovers interrupted planning Role session and reuses the
 
   // Hub 2: Reopen on same dbPath -> reconcile() must automatically enqueue a recovery card for the interrupted planning ticket.
   const recoveredCards: RoleCard[] = []
-  const resumedRoleSessions = new ScriptedRoleSessions((engine, card) => {
+  const resumedRoleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'recovery') {
       recoveredCards.push(card)
       const created = engine.createPlan!(card.ticketId, card.role, {
@@ -943,7 +952,7 @@ test('hub restart auto-recovers interrupted planning Role session and reuses the
       if (created.ok) assert.equal(created.planId, initialPlanId)
       const sub = engine.submitPlan!(card.ticketId, card.role)
       assert.equal(sub.ok, true)
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: 'Recovered plan submitted',
       })
@@ -1001,7 +1010,7 @@ test('deletePlan clears FK links, stops live planning ticket, blocks active exec
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' && engine.ticketMode?.(card.ticketId) === 'plan') {
       // Keep planning ticket open & drafting to test deleting a live drafting plan
       engine.sessionStarted?.(card.ticketId, card.role, card)
@@ -1083,7 +1092,7 @@ test('conversation API hydrates planCard with live plan status and deleted flag'
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch' && engine.ticketMode?.(card.ticketId) === 'plan') {
       engine.createPlan!(card.ticketId, card.role, {
         title: 'Live Sync Plan',
@@ -1093,7 +1102,7 @@ test('conversation API hydrates planCard with live plan status and deleted flag'
         steps: [{ stepKey: 'S1', title: 'Do work', role: 'coder' }],
       })
       engine.submitPlan!(card.ticketId, card.role)
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Plan ready' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Plan ready' })
       return
     }
     if (card.kind === 'dispatch') {
@@ -1180,11 +1189,11 @@ test("conversation API keeps a plan notice's emitted status and counts while sta
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run step' })
     } else if (card.kind === 'worker_report') {
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
     }
   })
 
@@ -1265,13 +1274,13 @@ test('completed plan generates and persists completionSummary, pins summary arti
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       engine.spawn(card.ticketId, card.role, { prompt: 'Run step' })
     } else if (card.kind === 'worker_report') {
       const rep = engine.readReport(card.reportId)
       if (!('error' in rep)) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: rep.summary,
           deliverable: rep.deliverable,
@@ -1408,7 +1417,7 @@ test('acceptance rework via @plan:<slug> auto-binds planId & project on host, in
   }
 
   let runCount = 0
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       runCount += 1
       const ctx = engine.ticketContext(card.ticketId)
@@ -1418,7 +1427,7 @@ test('acceptance rework via @plan:<slug> auto-binds planId & project on host, in
         reworkProject = ctx.project?.name
         reworkPlanId = ctx.planId
         reworkContexts = ctx.inputs.map((i) => i.text)
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: 'Fixed bubble visibility on desktop selection',
         })
@@ -1428,7 +1437,7 @@ test('acceptance rework via @plan:<slug> auto-binds planId & project on host, in
     } else if (card.kind === 'worker_report') {
       const rep = engine.readReport(card.reportId)
       if (!('error' in rep)) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: 'ready',
           summary: rep.summary,
           deliverable: rep.deliverable,
@@ -1516,7 +1525,7 @@ test('work-mode roles register plan tools, can create separate drafting plans, a
     readReport: () => ({ error: 'unused' }),
     spawn: () => ({ ok: false, error: 'unused' }),
     steer: () => ({ ok: false, error: 'unused' }),
-    report: () => ({ ok: true }),
+    report: async () => ({ ok: true }),
     handback: () => ({ ok: true }),
   } as unknown as RoleEngine
   const workExt = roleExtension(ROLES[0], 'T-work', dummyEngine, { mode: 'work' })
@@ -1553,7 +1562,7 @@ test('work-mode roles register plan tools, can create separate drafting plans, a
   let createdSeparatePlanId: number | undefined
   let workTicketId: string | undefined
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     workTicketId = card.ticketId
     const readRes = engine.readPlan!(card.ticketId)
@@ -1589,7 +1598,7 @@ test('work-mode roles register plan tools, can create separate drafting plans, a
       op: 'submitPlan',
       ok: engine.submitPlan!(card.ticketId, card.role).ok,
     })
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: 'Work done without mutating executing plan',
     })
@@ -1673,9 +1682,9 @@ test('project_id: backfills legacy plan & ticket rows on openHub, follows id-bas
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions1 = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions1 = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done step' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done step' })
   })
 
   const hub1 = openHub({
@@ -1747,7 +1756,7 @@ test('project_id: backfills legacy plan & ticket rows on openHub, follows id-bas
     allowlist: ['alice'],
     sources: [],
     mainSession: new ScriptedMainSession(),
-    roleSessions: new ScriptedRoleSessions(() => {}),
+    roleSessions: new ScriptedRoleSessions(async () => {}),
     executor: runner2,
     roles: ROLES,
     projects,
@@ -1797,7 +1806,7 @@ test('HTTP API: projects/save exposes id, renames by id without renameFrom, hydr
     profiles: PROFILES,
     workRoot,
   })
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     if (engine.ticketMode?.(card.ticketId) === 'plan') {
       engine.createPlan!(card.ticketId, card.role, {
@@ -1807,10 +1816,10 @@ test('HTTP API: projects/save exposes id, renames by id without renameFrom, hydr
         steps: [{ stepKey: 'S1', title: 'Step 1', role: 'coder' }],
       })
       engine.submitPlan!(card.ticketId, card.role)
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Submitted plan' })
+      await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Submitted plan' })
       return
     }
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Done' })
   })
 
   const hub = openHub({
@@ -1933,7 +1942,7 @@ test('openStore / openHub migrates a pre-project_id SQLite plan table without th
     allowlist: ['alice'],
     sources: [],
     mainSession: new ScriptedMainSession(),
-    roleSessions: new ScriptedRoleSessions(() => {}),
+    roleSessions: new ScriptedRoleSessions(async () => {}),
     executor: runner,
     roles: ROLES,
     projects: [
@@ -2031,7 +2040,7 @@ test('Main Session Inbox Phase 1: concurrent plans isolate step outputs to plan:
     },
   }
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
       const ctx = engine.ticketContext(card.ticketId)
       assert.ok(!('error' in ctx))
@@ -2042,7 +2051,7 @@ test('Main Session Inbox Phase 1: concurrent plans isolate step outputs to plan:
     } else if (card.kind === 'worker_report') {
       const rep = engine.readReport(card.reportId)
       if (!('error' in rep)) {
-        engine.report(card.ticketId, card.role, {
+        await engine.report(card.ticketId, card.role, {
           status: rep.status as 'ready' | 'waiting',
           summary: rep.summary,
           deliverable: rep.deliverable,
@@ -2241,7 +2250,7 @@ test('adopt plan E2E: work-mode ticket creates and submits drafting plan with op
   let adoptedPlanId: number | undefined
   let postSubmitBlocked = false
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     const ctx = engine.ticketContext(card.ticketId)
     assert.ok(!('error' in ctx))
@@ -2293,14 +2302,14 @@ test('adopt plan E2E: work-mode ticket creates and submits drafting plan with op
       })
       postSubmitBlocked = !blocked.ok
 
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: '巡检完成，已将修复方案纳入计划库 @plan:patrol-remediation，等待审批执行。',
       })
       return
     }
     // Plan execution step tickets complete directly.
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: `Executed ${card.ticketId}`,
     })
@@ -2432,7 +2441,7 @@ test('adopt plan lifecycle isolation: deleting a work-created plan does not stop
   let submittedPlanId: number | undefined
   let revisionTicketId: string | undefined
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     if (engine.ticketMode?.(card.ticketId) === 'plan') {
       revisionTicketId = card.ticketId
@@ -2442,7 +2451,10 @@ test('adopt plan lifecycle isolation: deleting a work-created plan does not stop
       assert.equal(up.ok, true)
       const sub = engine.submitPlan!(card.ticketId, card.role)
       assert.equal(sub.ok, true)
-      engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Revised plan ready' })
+      await engine.report(card.ticketId, card.role, {
+        status: 'ready',
+        summary: 'Revised plan ready',
+      })
       return
     }
     workTicketId = card.ticketId
@@ -2467,7 +2479,7 @@ test('adopt plan lifecycle isolation: deleting a work-created plan does not stop
     )
 
     // Keep the work ticket live in person/answer (waiting) so we can verify deletePlan does NOT stop it.
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'waiting',
       summary: 'Waiting for user input on patrol',
     })
@@ -2572,9 +2584,9 @@ test('Main Session Inbox Phase 2: plan-scoped instruct (to=plan:<id>) isolates p
     },
   }
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: '已完成计划内的补充核查，所有指标正常。',
       })
@@ -2733,7 +2745,7 @@ test('Main Session prompts routed to a Plan appear in plan:<id> conversation and
     },
   }
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     const ctx = engine.ticketContext(card.ticketId)
     assert.ok(!('error' in ctx))
@@ -2748,13 +2760,13 @@ test('Main Session prompts routed to a Plan appear in plan:<id> conversation and
         bodyMarkdown: '# Updated Plan with acceptance criteria',
       })
       engine.submitPlan!(card.ticketId, card.role, { planRef: ctx.planId })
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: '已按要求补充验收标准并提交待审。',
       })
       return
     }
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: '已在方案频道内完成跟进核查。',
     })
@@ -2964,7 +2976,7 @@ test('natural-language plan control: replying to a PlanCard or sending bare "开
   }
 
   let planId: number | undefined
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     if (engine.ticketMode?.(card.ticketId) === 'plan') {
       const created = engine.createPlan!(card.ticketId, card.role, {
@@ -2977,13 +2989,13 @@ test('natural-language plan control: replying to a PlanCard or sending bare "开
       assert.equal(created.ok, true)
       if (created.ok) planId = created.planId
       assert.equal(engine.submitPlan!(card.ticketId, card.role).ok, true)
-      engine.report(card.ticketId, card.role, {
+      await engine.report(card.ticketId, card.role, {
         status: 'ready',
         summary: '计划已创建并提交审批：@plan:inbox-test-plan-3',
       })
       return
     }
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: '步骤执行完成' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: '步骤执行完成' })
   })
 
   const hub = openHub({
@@ -3099,7 +3111,7 @@ test('executePlan ends lingering planningTicketId unless it belongs to another p
   let plan4OtherTicketId = ''
   let phase = 'p1'
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     if (phase === 'p1') {
       // Legacy work-mode ticket left waiting without pending question
@@ -3113,7 +3125,10 @@ test('executePlan ends lingering planningTicketId unless it belongs to another p
       assert.equal(p.ok, true)
       if (p.ok) plan1Id = p.planId
       assert.equal(engine.submitPlan!(card.ticketId, card.role).ok, true)
-      engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Approve plan card' })
+      await engine.report(card.ticketId, card.role, {
+        status: 'waiting',
+        summary: 'Approve plan card',
+      })
       return
     }
     if (phase === 'p2') {
@@ -3132,7 +3147,7 @@ test('executePlan ends lingering planningTicketId unless it belongs to another p
       const sub = engine.submitPlan!(card.ticketId, card.role)
       assert.equal(sub.ok, true)
       if (sub.ok) plan2Id = sub.card.planId
-      engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Approve plan' })
+      await engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Approve plan' })
       return
     }
     if (phase === 'p3') {
@@ -3155,10 +3170,10 @@ test('executePlan ends lingering planningTicketId unless it belongs to another p
     }
     if (phase === 'p4') {
       plan4OtherTicketId = card.ticketId
-      engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Hold open' })
+      await engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Hold open' })
       return
     }
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step finished' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step finished' })
   })
 
   const hub = openHub({
@@ -3276,7 +3291,7 @@ test('acceptPlan ends a lingering legacy planningTicketId stuck in person/answer
   let planId = 0
   let planningTicketId = ''
   let firstDispatch = true
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     if (firstDispatch) {
       firstDispatch = false
@@ -3290,10 +3305,13 @@ test('acceptPlan ends a lingering legacy planningTicketId stuck in person/answer
       assert.equal(p.ok, true)
       if (p.ok) planId = p.planId
       assert.equal(engine.submitPlan!(card.ticketId, card.role).ok, true)
-      engine.report(card.ticketId, card.role, { status: 'waiting', summary: 'Approve plan card' })
+      await engine.report(card.ticketId, card.role, {
+        status: 'waiting',
+        summary: 'Approve plan card',
+      })
       return
     }
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Step done' })
   })
 
   const hub = openHub({
@@ -3880,7 +3898,7 @@ test('computePlanStatusCode preserves exact status parity across ticket types an
   }
 })
 
-test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanDetailView, and emits open_diff uiLinks on pending_acceptance', (t) => {
+test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanDetailView, and emits open_diff uiLinks on pending_acceptance', async (t) => {
   const repoA = mkdtempSync(join(tmpdir(), 'sa-plan-diff-a-'))
   const repoB = mkdtempSync(join(tmpdir(), 'sa-plan-diff-b-'))
   const nonGit = mkdtempSync(join(tmpdir(), 'sa-plan-diff-nongit-'))
@@ -3929,14 +3947,14 @@ test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanD
   db.prepare('UPDATE plan SET status = ? WHERE id = ?').run(PLAN_STATUS_CODE.executing, planId)
 
   // Invalid non-git repoPath is rejected
-  const bad = publishPlanArtifact(c, planId, {
+  const bad = await publishPlanArtifact(c, planId, {
     kind: 'diff',
     diffs: [{ repoPath: nonGit, scope: 'compare', sourceRef: 'feat', targetRef: 'main' }],
   })
   assert.equal(bad.ok, false)
 
   // Multi-repo diff artifact persists diffTargets in meta_json
-  const pub1 = publishPlanArtifact(c, planId, {
+  const pub1 = await publishPlanArtifact(c, planId, {
     kind: 'diff',
     title: 'Cross-repo diff',
     diffs: [
@@ -3965,7 +3983,7 @@ test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanD
   assert.equal(pub1.artifact.diffTargets?.[1].repoPath, realB)
 
   // Duplicate target in a second artifact is deduplicated on getPlanDetail().diffTargets
-  const pub2 = publishPlanArtifact(c, planId, {
+  const pub2 = await publishPlanArtifact(c, planId, {
     key: 'diff-dup',
     diffs: [
       {
@@ -4004,4 +4022,177 @@ test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanD
   const openDiffLink = noticeMsg.uiLinks!.find((l) => l.kind === 'open_diff')!
   assert.equal(openDiffLink.payload.planId, planId)
   assert.equal((openDiffLink.payload.targets as unknown[]).length, 2)
+})
+
+test('plan export rejects symlinks at .superagent, .superagent/plans, and <slug>.md while allowing symlinked projectRoot', async () => {
+  const baseTmp = mkdtempSync(join(tmpdir(), 'sa-plan-export-symlink-'))
+  const outsideDir = join(baseTmp, 'outside')
+  mkdirSync(outsideDir)
+
+  // Project 1: .superagent/plans is a symlink pointing outside projectRoot
+  const projPlansLink = join(baseTmp, 'proj-plans-link')
+  mkdirSync(join(projPlansLink, '.superagent'), { recursive: true })
+  symlinkSync(outsideDir, join(projPlansLink, '.superagent', 'plans'))
+
+  // Project 2: .superagent itself is a symlink pointing outside projectRoot
+  const projRootLink = join(baseTmp, 'proj-superagent-link')
+  mkdirSync(projRootLink)
+  symlinkSync(outsideDir, join(projRootLink, '.superagent'))
+
+  // Project 3: .superagent/plans/<slug>.md is a symlink pointing outside projectRoot
+  const projFileLink = join(baseTmp, 'proj-file-link')
+  mkdirSync(join(projFileLink, '.superagent', 'plans'), { recursive: true })
+  const outsideExisting = join(outsideDir, 'existing-target.md')
+  writeFileSync(outsideExisting, 'ORIGINAL_OUTSIDE_CONTENT', 'utf8')
+  symlinkSync(outsideExisting, join(projFileLink, '.superagent', 'plans', 'file-link-existing.md'))
+  symlinkSync(
+    join(outsideDir, 'dangling-target.md'),
+    join(projFileLink, '.superagent', 'plans', 'file-link-dangling.md'),
+  )
+
+  // Project 4: projectRoot itself is reached through a symlink (e.g. /var -> /private/var)
+  const realProjDir = join(baseTmp, 'real-proj')
+  mkdirSync(realProjDir)
+  const symlinkedProjRoot = join(baseTmp, 'symlinked-proj-root')
+  symlinkSync(realProjDir, symlinkedProjRoot)
+
+  const dbPath = tempDbPath()
+  let t = 5_000_000
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'done' }])
+  const runner = new Runner({ agent, workRoot: join(baseTmp, 'work') })
+  const hub = openHub({
+    dbPath,
+    allowlist: ['alice'],
+    projects: [
+      { name: 'demo', kind: 'local', path: projPlansLink },
+      { name: 'demo-root-link', kind: 'local', path: projRootLink },
+      { name: 'demo-file-link', kind: 'local', path: projFileLink },
+      { name: 'demo-symlinked-root', kind: 'local', path: symlinkedProjRoot },
+    ],
+    sources: [],
+    mainSession: new ScriptedMainSession(),
+    executor: runner,
+    roles: ROLES,
+    now: () => (t += 1000),
+  })
+  const aliceToken = hub.users.add('alice', { admin: false })
+  const { srv, api } = await startApiServer(hub)
+
+  try {
+    // 1. Symlinked .superagent/plans -> outsideDir (matches local PoC)
+    const created1 = await api('plans/create', aliceToken, {
+      title: 'Canary Export Plan',
+      slug: 'canary-plan',
+      project: 'demo',
+      bodyMarkdown: '# Canary\n\nCANARY_PLAN_EXPORT_MARKER',
+      syncToProjectFile: false,
+    })
+    assert.equal(created1.status, 200)
+    const exp1 = await api('plans/export', aliceToken, {
+      planId: created1.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(exp1.status === 400 || exp1.status === 403, `expected 400 or 403, got ${exp1.status}`)
+    assert.equal(existsSync(join(outsideDir, 'canary-plan.md')), false)
+
+    // Auto-sync via createPlan and updatePlan must not crash or write outside projectRoot
+    const syncedCreate = await api('plans/create', aliceToken, {
+      title: 'Canary Synced Plan',
+      slug: 'canary-synced',
+      project: 'demo',
+      bodyMarkdown: '# Synced Canary\n\nCANARY_SYNC_MARKER',
+      syncToProjectFile: true,
+    })
+    assert.equal(syncedCreate.status, 200)
+    assert.equal(existsSync(join(outsideDir, 'canary-synced.md')), false)
+    const syncedUpdate = await api('plans/update', aliceToken, {
+      planId: syncedCreate.data.plan.id,
+      bodyMarkdown: '# Synced Canary v2\n\nCANARY_SYNC_MARKER_V2',
+    })
+    assert.equal(syncedUpdate.status, 200)
+    assert.equal(existsSync(join(outsideDir, 'canary-synced.md')), false)
+
+    // 2. Symlinked .superagent -> outsideDir
+    const created2 = await api('plans/create', aliceToken, {
+      title: 'Root Link Plan',
+      slug: 'root-link-plan',
+      project: 'demo-root-link',
+      bodyMarkdown: '# Root Link',
+      syncToProjectFile: false,
+    })
+    assert.equal(created2.status, 200)
+    const exp2 = await api('plans/export', aliceToken, {
+      planId: created2.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(exp2.status === 400 || exp2.status === 403, `expected 400 or 403, got ${exp2.status}`)
+    assert.equal(existsSync(join(outsideDir, 'plans')), false)
+    assert.equal(existsSync(join(outsideDir, 'plans', 'root-link-plan.md')), false)
+
+    // 3a. Symlinked <slug>.md -> existing outside file
+    const created3a = await api('plans/create', aliceToken, {
+      title: 'File Link Existing',
+      slug: 'file-link-existing',
+      project: 'demo-file-link',
+      bodyMarkdown: '# Should Not Overwrite',
+      syncToProjectFile: false,
+    })
+    assert.equal(created3a.status, 200)
+    const exp3a = await api('plans/export', aliceToken, {
+      planId: created3a.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(
+      exp3a.status === 400 || exp3a.status === 403,
+      `expected 400 or 403, got ${exp3a.status}`,
+    )
+    assert.equal(readFileSync(outsideExisting, 'utf8'), 'ORIGINAL_OUTSIDE_CONTENT')
+
+    // 3b. Symlinked <slug>.md -> dangling outside file
+    const created3b = await api('plans/create', aliceToken, {
+      title: 'File Link Dangling',
+      slug: 'file-link-dangling',
+      project: 'demo-file-link',
+      bodyMarkdown: '# Should Not Create Outside',
+      syncToProjectFile: false,
+    })
+    assert.equal(created3b.status, 200)
+    const exp3b = await api('plans/export', aliceToken, {
+      planId: created3b.data.plan.id,
+      writeToProject: true,
+    })
+    assert.ok(
+      exp3b.status === 400 || exp3b.status === 403,
+      `expected 400 or 403, got ${exp3b.status}`,
+    )
+    assert.equal(existsSync(join(outsideDir, 'dangling-target.md')), false)
+
+    // 4. Symlinked projectRoot with real .superagent/plans succeeds cleanly
+    const created4 = await api('plans/create', aliceToken, {
+      title: 'Symlinked Project Root Plan',
+      slug: 'symlinked-root-ok',
+      project: 'demo-symlinked-root',
+      bodyMarkdown: '# Normal Export Under Symlinked Root',
+      syncToProjectFile: false,
+    })
+    assert.equal(created4.status, 200)
+    const exp4 = await api('plans/export', aliceToken, {
+      planId: created4.data.plan.id,
+      writeToProject: true,
+    })
+    assert.equal(exp4.status, 200)
+    const expectedCanonicalDest = join(
+      realpathSync(realProjDir),
+      '.superagent',
+      'plans',
+      'symlinked-root-ok.md',
+    )
+    assert.equal(exp4.data.export.writtenPath, expectedCanonicalDest)
+    assert.equal(existsSync(expectedCanonicalDest), true)
+    assert.match(readFileSync(expectedCanonicalDest, 'utf8'), /Normal Export Under Symlinked Root/)
+  } finally {
+    srv.close()
+    await hub.close()
+    rmSync(baseTmp, { recursive: true, force: true })
+  }
 })

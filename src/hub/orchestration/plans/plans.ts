@@ -2,12 +2,24 @@
 // DAG-validated structured steps (`plan_step` + `plan_step_dep`), atomic ticket expansion
 // (`auto` / `backlog`), aggregated detail views, context injection, and Markdown export.
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
 import { basename, resolve, sep } from 'node:path'
 import { expandHome } from '../../../config/path.ts'
 import type { ContextItem, DeliverableKind, Report } from '../../../protocol/assignment.ts'
 import { diffTargetDedupeKey, type GitDiffTarget } from '../../../protocol/git-diff.ts'
-import { verifyGitDiffTargetsSync } from '../../shared/git-diff.ts'
+import { verifyGitDiffTargets } from '../../shared/git-diff.ts'
+import { isPathInside } from '../../shared/path-guard.ts'
 import type {
   HookRunView,
   PlanTargetRecord,
@@ -2816,11 +2828,11 @@ function collectPlanDiffTargetsFromDb(
   return mergeDiffTargets(curatedRows, executionArtifacts)
 }
 
-export function publishPlanArtifact(
+export async function publishPlanArtifact(
   c: Ctx,
   planId: number,
   args: PublishPlanArtifactInput & { byRole?: string },
-): { ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string } {
+): Promise<{ ok: true; artifact: PlanArtifactRecord } | { ok: false; error: string }> {
   const plan = getPlanById(c.db, planId)
   if (!plan) return { ok: false, error: `no such plan ${planId}` }
   const planStatus = planStatusFromCode(plan.status)
@@ -2925,18 +2937,23 @@ export function publishPlanArtifact(
     const candidate = rawFile.startsWith('/') ? resolve(rawFile) : resolve(allowedRoots[0], rawFile)
     let isRegularFile = false
     try {
-      isRegularFile = statSync(candidate).isFile()
+      isRegularFile = (await stat(candidate)).isFile()
     } catch {
       isRegularFile = false
     }
     if (!isRegularFile) {
       return { ok: false, error: `file not found or not a regular file: ${args.filePath.trim()}` }
     }
-    const realTarget = realpathSync(candidate)
+    let realTarget: string
+    try {
+      realTarget = await realpath(candidate)
+    } catch {
+      return { ok: false, error: `file not found or not a regular file: ${args.filePath.trim()}` }
+    }
     let contained = false
     for (const root of allowedRoots) {
       try {
-        const realRoot = realpathSync(root)
+        const realRoot = await realpath(root)
         if (realTarget === realRoot || realTarget.startsWith(realRoot + sep)) {
           contained = true
           break
@@ -2959,7 +2976,7 @@ export function publishPlanArtifact(
     ...(Array.isArray(args.diffs) ? args.diffs : []),
     ...reportDiffTargets,
   ]
-  const verifiedDiffRes = verifyGitDiffTargetsSync(rawDiffList)
+  const verifiedDiffRes = await verifyGitDiffTargets(rawDiffList)
   const verifiedDiffs = verifiedDiffRes.verified
   if (rawDiffList.length > 0 && verifiedDiffs.length === 0) {
     return {
@@ -3045,7 +3062,16 @@ export function publishPlanArtifact(
   }
 
   const role = ticketRole ?? args.byRole ?? plan.orchestratorRole ?? plan.authorRole ?? null
-  const artifact = tx(c.db, () => {
+  return tx(c.db, () => {
+    const latestPlan = getPlanById(c.db, planId)
+    if (!latestPlan) return { ok: false as const, error: `no such plan ${planId}` }
+    const latestStatus = planStatusFromCode(latestPlan.status)
+    if (latestStatus === 'cancelled' || latestStatus === 'archived') {
+      return {
+        ok: false as const,
+        error: `cannot publish artifact on ${latestStatus} plan ${planId}`,
+      }
+    }
     const at = c.now()
     const record = upsertPlanArtifact(c.db, {
       planId,
@@ -3069,9 +3095,8 @@ export function publishPlanArtifact(
       { planId, key, kind, ...(sourceReportId !== undefined ? { reportId: sourceReportId } : {}) },
     )
     c.notifyChange?.({ kind: 'plan', planId })
-    return record
+    return { ok: true as const, artifact: record }
   })
-  return { ok: true, artifact }
 }
 
 export function removePlanArtifact(
@@ -3105,7 +3130,8 @@ function collectPlanExecutionArtifacts(
   curatedRowsArg?: PlanArtifactRecord[],
   opts?: { includeBody?: boolean },
 ): DeliverableView[] {
-  const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id)
+  const includeBody = opts?.includeBody !== false
+  const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id, { includeBody })
   const titleKeys = curatedRows
     .map((r) => r.sourceTicketId)
     .filter((id): id is string => Boolean(id))
@@ -3126,12 +3152,13 @@ function collectPlanExecutionArtifacts(
       titleState,
     ),
   )
-  const ticketDeliverables = deliverablesForTickets(c, execTicketIds)
+  const ticketDeliverables = deliverablesForTickets(c, execTicketIds, { includeBody })
   return projectDeliverableViews(
     combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {
       curatedHidesUntyped: true,
+      db: includeBody ? undefined : c.db,
     }),
-    opts?.includeBody !== false,
+    includeBody,
   )
 }
 
@@ -3402,7 +3429,7 @@ export function getPlanDetail(
     ? ticketRows.filter((t) => t.id !== row.planningTicketId)
     : ticketRows
   const execTicketIds = execRows.map((t) => t.id)
-  const curatedRows = listPlanArtifacts(c.db, planId)
+  const curatedRows = listPlanArtifacts(c.db, planId, { includeBody: includeArtifactBodies })
   const executionArtifacts = collectPlanExecutionArtifacts(c, row, execTicketIds, curatedRows, {
     includeBody: includeArtifactBodies,
   })
@@ -3792,6 +3819,134 @@ export function renderPlanMarkdown(detail: PlanDetailView): string {
   ].join('\n')
 }
 
+function fsErrorCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: unknown }).code)
+    : undefined
+}
+
+function ensureSafeExportSubdir(
+  canonicalRoot: string,
+  parentDir: string,
+  segment: string,
+): { ok: true; dir: string } | { ok: false; status: number; error: string } {
+  const dirPath = resolve(parentDir, segment)
+  if (!isPathInside(dirPath, canonicalRoot) || dirPath === canonicalRoot) {
+    return { ok: false, status: 403, error: 'plan export directory resolves outside project root' }
+  }
+
+  let exists = false
+  try {
+    const st = lstatSync(dirPath)
+    if (st.isSymbolicLink()) {
+      return { ok: false, status: 403, error: `symlink rejected in plan export path: ${segment}` }
+    }
+    if (!st.isDirectory()) {
+      return {
+        ok: false,
+        status: 400,
+        error: `plan export path is not a directory: ${segment}`,
+      }
+    }
+    exists = true
+  } catch (err) {
+    if (fsErrorCode(err) !== 'ENOENT') {
+      return { ok: false, status: 400, error: `failed to inspect plan export path: ${segment}` }
+    }
+  }
+
+  if (!exists) {
+    try {
+      mkdirSync(dirPath)
+    } catch (err) {
+      if (fsErrorCode(err) !== 'EEXIST') {
+        return {
+          ok: false,
+          status: 400,
+          error: `failed to create plan export directory: ${segment}`,
+        }
+      }
+    }
+  }
+
+  try {
+    const stAfter = lstatSync(dirPath)
+    if (stAfter.isSymbolicLink()) {
+      return { ok: false, status: 403, error: `symlink rejected in plan export path: ${segment}` }
+    }
+    if (!stAfter.isDirectory()) {
+      return {
+        ok: false,
+        status: 400,
+        error: `plan export path is not a directory: ${segment}`,
+      }
+    }
+    const realDir = realpathSync(dirPath)
+    if (!isPathInside(realDir, canonicalRoot) || realDir !== dirPath) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'plan export directory resolves outside project root',
+      }
+    }
+    return { ok: true, dir: realDir }
+  } catch {
+    return { ok: false, status: 400, error: `failed to verify plan export directory: ${segment}` }
+  }
+}
+
+function writeExportFileNoFollow(
+  plansDir: string,
+  filename: string,
+  content: string,
+): { ok: true; dest: string } | { ok: false; status: number; error: string } {
+  const dest = resolve(plansDir, filename)
+  if (!isPathInside(dest, plansDir) || dest === plansDir) {
+    return { ok: false, status: 400, error: 'path traversal rejected' }
+  }
+
+  try {
+    const st = lstatSync(dest)
+    if (st.isSymbolicLink()) {
+      return { ok: false, status: 403, error: 'symlink rejected at plan export destination' }
+    }
+    if (!st.isFile()) {
+      return { ok: false, status: 400, error: 'plan export destination is not a regular file' }
+    }
+  } catch (err) {
+    if (fsErrorCode(err) !== 'ENOENT') {
+      return { ok: false, status: 400, error: 'failed to inspect plan export destination' }
+    }
+  }
+
+  const openFlags =
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | (fsConstants.O_NOFOLLOW ?? 0)
+  let fd: number
+  try {
+    fd = openSync(dest, openFlags, 0o666)
+  } catch (err) {
+    const code = fsErrorCode(err)
+    if (code === 'ELOOP' || code === 'EMLINK') {
+      return { ok: false, status: 403, error: 'symlink rejected at plan export destination' }
+    }
+    return { ok: false, status: 400, error: 'failed to open plan export destination' }
+  }
+
+  try {
+    const fst = fstatSync(fd)
+    if (!fst.isFile()) {
+      return { ok: false, status: 400, error: 'plan export destination is not a regular file' }
+    }
+    writeFileSync(fd, content, 'utf8')
+  } catch {
+    return { ok: false, status: 400, error: 'failed to write plan export file' }
+  } finally {
+    closeSync(fd)
+  }
+
+  return { ok: true, dest }
+}
+
 export function exportPlanToProjectFile(
   c: Ctx,
   planRef: number | string,
@@ -3831,14 +3986,32 @@ export function exportPlanToProjectFile(
       error: `project "${detail.project ?? detail.projectId}" is not a configured local project`,
     }
   }
-  const projectRoot = resolve(expandHome(project.path))
-  const plansDir = resolve(projectRoot, '.superagent', 'plans')
-  const dest = resolve(plansDir, suggestedFilename)
-  if (!dest.startsWith(plansDir + sep)) {
-    return { ok: false, status: 400, error: 'path traversal rejected' }
+  const rawProjectRoot = resolve(expandHome(project.path))
+  let canonicalRoot: string
+  try {
+    canonicalRoot = realpathSync(rawProjectRoot)
+    if (!statSync(canonicalRoot).isDirectory()) {
+      return {
+        ok: false,
+        status: 400,
+        error: `project "${detail.project ?? detail.projectId}" path is not a directory`,
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      error: `project "${detail.project ?? detail.projectId}" path is not accessible`,
+    }
   }
-  mkdirSync(plansDir, { recursive: true })
-  writeFileSync(dest, markdown, 'utf8')
+
+  const superagentDir = ensureSafeExportSubdir(canonicalRoot, canonicalRoot, '.superagent')
+  if (!superagentDir.ok) return superagentDir
+  const plansDir = ensureSafeExportSubdir(canonicalRoot, superagentDir.dir, 'plans')
+  if (!plansDir.ok) return plansDir
+  const written = writeExportFileNoFollow(plansDir.dir, suggestedFilename, markdown)
+  if (!written.ok) return written
+
   tx(c.db, () => {
     journal(c, 'plan.exported', {}, { planId: detail.id, slug: detail.slug, by: by.login })
   })
@@ -3849,7 +4022,7 @@ export function exportPlanToProjectFile(
       slug: detail.slug,
       markdown,
       suggestedFilename,
-      writtenPath: dest,
+      writtenPath: written.dest,
     },
   }
 }

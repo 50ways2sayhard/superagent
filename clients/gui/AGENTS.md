@@ -129,8 +129,8 @@ clients/gui/
 ```bash
 cd clients/gui && flutter pub get --enforce-lockfile                # 按 pubspec.lock 严格安装依赖（不修改锁文件）
 cd clients/gui && PUB_HOSTED_URL=https://pub.dev flutter pub get    # 修改 pubspec.yaml 后以 https://pub.dev 刷新 pubspec.lock（忽略本地镜像 PUB_HOSTED_URL）
-cd clients/gui && dart format lib test                              # 格式化 Dart 源码与测试（仓库根目录可用 npm run gui:format）
-cd clients/gui && dart format --output=none --set-exit-if-changed lib test  # 严格检查 Dart 格式（仓库根目录可用 npm run gui:format:check）
+cd clients/gui && dart format lib test tool                         # 格式化 Dart 源码、测试与工具脚本（仓库根目录可用 npm run gui:format）
+cd clients/gui && dart format --output=none --set-exit-if-changed lib test tool  # 严格检查 Dart 格式（仓库根目录可用 npm run gui:format:check）
 cd clients/gui && flutter analyze --no-pub                          # 静态分析与 lint 检查（仓库根目录可用 npm run gui:analyze）
 cd clients/gui && flutter test --no-pub                             # 运行全量测试（仓库根目录可用 npm run gui:test）
 cd clients/gui && flutter test --no-pub --plain-name "xxx"          # 按名称筛选测试
@@ -142,7 +142,7 @@ cd clients/gui && flutter run -d macos                              # 启动 mac
 cd clients/gui && flutter run -d chrome                             # 启动 Web 端调试
 ```
 
-> CI 门禁（[`../../.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会通过复合 Action [`../../.github/actions/setup-flutter/action.yml`](../../.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本（Dart `^3.13.7`）、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`，并并行运行 **`gui-static`**（`dart format --output=none --set-exit-if-changed lib test` + `flutter analyze --no-pub`）、**`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按排序后的 `test/**/*_test.dart` 索引取模确定性分片执行 `flutter test --no-pub`）与 **`gui-web-build`**（`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`），最终由轻量聚合门禁 **`gui-verify`**（`needs: [gui-static, gui-test, gui-web-build]`，`if: always()`）统一汇总上报状态，与 `backend-verify`（含 `npm test` 中的 `test/lockfile.test.ts` 对 `clients/gui/pubspec.lock` 直接依赖覆盖、`https://pub.dev` 源地址以及 `.fvmrc` 与工作流/复合 Action 联动的离线校验）并行运行。同时通过 `gui-macos-changes`（检测 `clients/gui/**`、`.fvmrc`、`scripts/run-flutter.mjs`、`.github/workflows/ci.yml`，在 `master` 推送时恒为 `true`）驱动 `gui-macos-verify`（`macos-15` 上同样从 `.fvmrc` 动态读取 Flutter 版本，依次执行 `flutter pub get --enforce-lockfile`、`flutter build macos --debug --no-pub`、`xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`、`flutter build macos --release --no-pub` 及 `SuperAgent.app` / `App.framework` / `Release.entitlements` 冒烟检查），并由 `gui-macos-gate`（`ubuntu-latest`，`if: always()`）提供稳定的必过门禁检查。本地复现各子项可分别运行 `npm run gui:format:check`、`npm run gui:analyze`、`npm run gui:test`、`npm run gui:build:web`、`npm run gui:build:macos` 以及上述 `xcodebuild test` 命令（或在 `clients/gui` 下执行对应 `dart` / `flutter` 命令）。
+> CI 门禁（[`../../.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）：每个针对 `master` 的 PR 与 `master` 推送均会通过复合 Action [`../../.github/actions/setup-flutter/action.yml`](../../.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本（Dart `^3.13.7`）、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`，并并行运行 **`gui-static`**（`dart format --output=none --set-exit-if-changed lib test tool` + `flutter analyze --no-pub`）、**`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按排序后的 `test/**/*_test.dart` 索引取模确定性分片执行 `flutter test --no-pub`）与 **`gui-web-build`**（`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`），最终由轻量聚合门禁 **`gui-verify`**（`needs: [gui-static, gui-test, gui-web-build]`，`if: always()`）统一汇总上报状态，与 `backend-verify`（含 `npm test` 中的 `test/lockfile.test.ts` 对 `clients/gui/pubspec.lock` 直接依赖覆盖、`https://pub.dev` 源地址以及 `.fvmrc` 与工作流/复合 Action 联动的离线校验）并行运行。同时通过 `gui-macos-changes`（检测 `clients/gui/**`、`.fvmrc`、`scripts/run-flutter.mjs`、`.github/workflows/ci.yml`，在 `master` 推送时恒为 `true`）驱动 `gui-macos-verify`（`macos-15` 上同样从 `.fvmrc` 动态读取 Flutter 版本，依次执行 `flutter pub get --enforce-lockfile`、`flutter build macos --debug --no-pub`、`xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`、`flutter build macos --release --no-pub` 及 `SuperAgent.app` / `App.framework` / `Release.entitlements` 冒烟检查），并由 `gui-macos-gate`（`ubuntu-latest`，`if: always()`）提供稳定的必过门禁检查。本地复现各子项可分别运行 `npm run gui:format:check`、`npm run gui:analyze`、`npm run gui:test`、`npm run gui:build:web`、`npm run gui:build:macos` 以及上述 `xcodebuild test` 命令（或在 `clients/gui` 下执行对应 `dart` / `flutter` 命令）。
 >
 > 本地 Git Pre-commit 钩子（[`../../.githooks/pre-commit`](../../.githooks/pre-commit)）：在仓库根目录执行 `npm install` 会自动配置 `git config core.hooksPath .githooks`，提交暂存 `.dart` 文件前会通过 `scripts/run-dart.mjs` 对暂存内容执行 `dart format --output=none --set-exit-if-changed`（按 `DART_BIN` → `FLUTTER_BIN` 同级 `dart` → `fvm` → `~/fvm/versions/3.47.9/bin/dart` → `PATH` 上的 `dart` 顺序解析 SDK）。
 
@@ -167,10 +167,10 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 正式发布由 `v*.*.*` 标签触发（`workflow_dispatch` 干跑在只读 `package-checksums` 作业完成产物校验与 `SHA256SUMS.txt` 上传后结束，跳过 `publish` 作业、不创建 GitHub Release），`verify`（`npm run gui:pub-get -- --enforce-lockfile`）、`build-macos` 与 `build-web`（`flutter pub get --enforce-lockfile`）均严格按 `pubspec.lock` 安装依赖，使用 Flutter `3.47.9` 并通过 `lib/core/build_info.dart` 注入 `SA_COMMIT` 与 `SA_DIRTY=clean`：
 
 ```bash
-# 在 clients/gui/ 目录执行（示例标签 v0.6.0 → build-name 0.6.0, build-number 6000）
+# 在 clients/gui/ 目录执行（示例标签 v0.6.0 → build-name 0.6.0, build-number 6000.1.0）
 RELEASE_TAG="v0.6.0"
 BUILD_NAME="0.6.0"
-BUILD_NUMBER="6000"
+BUILD_NUMBER="6000.1.0"
 COMMIT_SHA="$(git rev-parse HEAD)"
 
 # macOS Release AOT 构建（Apple Silicon / macOS）

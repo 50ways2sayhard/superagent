@@ -57,15 +57,15 @@ class ScriptedMainSession implements MainSession {
 
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
     this.engine = e
   }
   async send(card: RoleCard): Promise<void> {
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -122,10 +122,10 @@ test('Deliverables library enriches project/plan/sourceSession, excludes handoff
     string,
     { role: string; report: Parameters<RoleEngine['report']>[2] }
   > = {}
-  let nextHandler: ((engine: RoleEngine, card: RoleCard) => void) | undefined
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  let nextHandler: ((engine: RoleEngine, card: RoleCard) => void | Promise<void>) | undefined
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (nextHandler) {
-      nextHandler(engine, card)
+      await nextHandler(engine, card)
       return
     }
     if (card.kind !== 'dispatch') return
@@ -137,11 +137,11 @@ test('Deliverables library enriches project/plan/sourceSession, excludes handoff
           ? stepOutcomes.handoff
           : undefined
       if (outcome) {
-        engine.report(card.ticketId, card.role, outcome.report)
+        await engine.report(card.ticketId, card.role, outcome.report)
         return
       }
     }
-    engine.report(card.ticketId, card.role, { status: 'ready', summary: 'default' })
+    await engine.report(card.ticketId, card.role, { status: 'ready', summary: 'default' })
   })
 
   const hub = openHub({
@@ -185,9 +185,9 @@ test('Deliverables library enriches project/plan/sourceSession, excludes handoff
   // 1. Standalone ticket deliverable in project `alpha` by `writer`.
   main.routeRole = 'writer'
   main.routeProject = 'alpha'
-  nextHandler = (engine, card) => {
+  nextHandler = async (engine, card) => {
     if (card.kind !== 'dispatch') return
-    engine.report(card.ticketId, card.role, {
+    await engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: 'Delivered auth audit',
       deliverable: {

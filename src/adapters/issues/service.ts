@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import { gitRepoSlug } from '../../config/projects.ts'
+import { mapWithConcurrency } from '../../domain/integration.ts'
 import {
   isValidExternalIssueUrl,
   normalizeGithubRepoSlug,
@@ -29,6 +30,7 @@ export type IssueFetchFn = typeof fetch
 export interface ExternalIssuesServiceOptions {
   cacheTtlMs?: number
   timeoutMs?: number
+  githubConcurrency?: number
   now?: () => number
   exec?: IssueExecFn
   fetchFn?: IssueFetchFn
@@ -66,6 +68,7 @@ export interface ExternalIssuesService {
 
 const DEFAULT_CACHE_TTL_MS = 30_000
 const DEFAULT_TIMEOUT_MS = 12_000
+const DEFAULT_GITHUB_CONCURRENCY = 4
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
 const MAX_LIST_CACHE_ENTRIES = 64
@@ -353,6 +356,11 @@ export function createExternalIssuesService(
 ): ExternalIssuesService {
   const cacheTtlMs = Math.max(0, opts?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
   const timeoutMs = Math.max(1000, opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  const rawGithubConcurrency = opts?.githubConcurrency
+  const githubConcurrency =
+    typeof rawGithubConcurrency === 'number' && Number.isFinite(rawGithubConcurrency)
+      ? Math.max(1, Math.floor(rawGithubConcurrency))
+      : DEFAULT_GITHUB_CONCURRENCY
   const now = opts?.now ?? (() => Date.now())
   const exec = opts?.exec ?? defaultExec
   const fetchFn = opts?.fetchFn ?? fetch
@@ -389,69 +397,99 @@ export function createExternalIssuesService(
       }
     }
     const perRepoLimit = Math.max(10, Math.min(MAX_LIMIT, limit))
-    const allIssues: ExternalIssueItem[] = []
-    let notice: string | undefined
+    type GithubRepoFetchOutcome =
+      | { kind: 'ok'; issues: ExternalIssueItem[] }
+      | { kind: 'notice'; notice: string }
+      | { kind: 'fatal'; status: ExternalIssueProviderStatus }
+      | { kind: 'skipped' }
 
-    for (const repo of repos) {
-      const args = [
-        'issue',
-        'list',
-        '--repo',
-        repo,
-        '--state',
-        'open',
-        '--limit',
-        String(perRepoLimit),
-        '--json',
-        GH_ISSUE_JSON_FIELDS,
-      ]
-      if (query) {
-        args.push(`--search=${query}`)
-      }
-      const res = await exec('gh', args, timeoutMs)
-      if (res.enoent) {
-        return {
-          issues: [],
-          status: {
+    let fatalStatus: ExternalIssueProviderStatus | undefined
+
+    const outcomes = await mapWithConcurrency<string, GithubRepoFetchOutcome>(
+      repos,
+      githubConcurrency,
+      async (repo) => {
+        if (fatalStatus) return { kind: 'skipped' }
+        const args = [
+          'issue',
+          'list',
+          '--repo',
+          repo,
+          '--state',
+          'open',
+          '--limit',
+          String(perRepoLimit),
+          '--json',
+          GH_ISSUE_JSON_FIELDS,
+        ]
+        if (query) {
+          args.push(`--search=${query}`)
+        }
+        const res = await exec('gh', args, timeoutMs)
+        if (res.enoent) {
+          const status: ExternalIssueProviderStatus = {
             provider: 'github',
             available: false,
             authenticated: false,
             notice: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
-          },
+          }
+          fatalStatus ??= status
+          return { kind: 'fatal', status }
         }
-      }
-      if (res.timedOut) {
-        notice = `GitHub issue fetch timed out for ${repo}.`
-        continue
-      }
-      if (res.exitCode !== 0) {
-        const errText = res.stderr.trim()
-        if (isGhUnauthenticatedError(errText)) {
-          return {
-            issues: [],
-            status: {
+        if (res.timedOut) {
+          return { kind: 'notice', notice: `GitHub issue fetch timed out for ${repo}.` }
+        }
+        if (res.exitCode !== 0) {
+          const errText = res.stderr.trim()
+          if (isGhUnauthenticatedError(errText)) {
+            const status: ExternalIssueProviderStatus = {
               provider: 'github',
               available: true,
               authenticated: false,
               notice: 'GitHub CLI (gh) is not authenticated. Run `gh auth login`.',
-            },
+            }
+            fatalStatus ??= status
+            return { kind: 'fatal', status }
+          }
+          return {
+            kind: 'notice',
+            notice: errText.slice(0, 240) || `Unable to list GitHub issues for ${repo}.`,
           }
         }
-        notice = errText.slice(0, 240) || `Unable to list GitHub issues for ${repo}.`
-        continue
-      }
-      try {
-        const parsed = JSON.parse(res.stdout) as unknown
-        if (Array.isArray(parsed)) {
-          for (const raw of parsed) {
-            if (raw && typeof raw === 'object') {
-              const item = parseGithubIssueRecord(raw as Record<string, unknown>, repo)
-              if (item) allIssues.push(item)
+        try {
+          const parsed = JSON.parse(res.stdout) as unknown
+          const repoIssues: ExternalIssueItem[] = []
+          if (Array.isArray(parsed)) {
+            for (const raw of parsed) {
+              if (raw && typeof raw === 'object') {
+                const item = parseGithubIssueRecord(raw as Record<string, unknown>, repo)
+                if (item) repoIssues.push(item)
+              }
             }
           }
+          return { kind: 'ok', issues: repoIssues }
+        } catch {
+          return {
+            kind: 'notice',
+            notice: `Failed to parse GitHub issues response for ${repo}.`,
+          }
         }
-      } catch {
-        notice = `Failed to parse GitHub issues response for ${repo}.`
+      },
+    )
+
+    const allIssues: ExternalIssueItem[] = []
+    let notice: string | undefined
+
+    for (const outcome of outcomes) {
+      if (outcome.kind === 'fatal') {
+        return { issues: [], status: outcome.status }
+      }
+      if (outcome.kind === 'notice') {
+        notice = outcome.notice
+        continue
+      }
+      if (outcome.kind === 'ok') {
+        allIssues.push(...outcome.issues)
       }
     }
 

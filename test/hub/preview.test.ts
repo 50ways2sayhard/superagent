@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -83,10 +85,10 @@ test('isLoopbackUrl and isAllowedConfiguredPreviewUrl enforce strict loopback or
   assert.equal(isAllowedConfiguredPreviewUrl('http://example.com:3000/', servers), false)
 })
 
-test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', () => {
+test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-launch-val-'))
   try {
-    const ok = validateLaunchConfig(
+    const ok = await validateLaunchConfig(
       {
         version: 1,
         autoVerify: true,
@@ -105,7 +107,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(ok.ok, true)
 
-    const badUrl = validateLaunchConfig(
+    const badUrl = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -116,7 +118,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badUrl.ok, false)
 
-    const badCwd = validateLaunchConfig(
+    const badCwd = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -133,7 +135,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badCwd.ok, false)
 
-    const dupName = validateLaunchConfig(
+    const dupName = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -924,6 +926,205 @@ test('WebSocket preview/logs/subscribe does not leak subscribers on disconnect o
   }
 })
 
+test('WebSocket preview/logs/unsubscribe with stale token does not cancel a newer subscription', async () => {
+  const dirA = mkdtempSync(join(tmpdir(), 'sa-preview-ws-tok-a-'))
+  const dirB = mkdtempSync(join(tmpdir(), 'sa-preview-ws-tok-b-'))
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor()
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    executor: stubExecutor,
+    mainSession: new ExplicitAcceptSession(),
+    projects: [
+      { id: 'proj-a', name: 'proj-a', kind: 'local', path: dirA },
+      { id: 'proj-b', name: 'proj-b', kind: 'local', path: dirB },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer((req, res) => {
+    void api.clientApi(req, res)
+  })
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/api/v1/ws')) {
+      api.clientWs(req, socket, head)
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const wsPort = typeof addr === 'object' && addr ? addr.port : 0
+
+  let ws: WebSocket | undefined
+  try {
+    ws = await new Promise<WebSocket>((resolveWs, rejectWs) => {
+      const sock = new WebSocket(
+        `ws://127.0.0.1:${wsPort}/api/v1/ws?token=${encodeURIComponent(adminToken)}`,
+      )
+      sock.addEventListener('open', () => resolveWs(sock), { once: true })
+      sock.addEventListener('error', (err) => rejectWs(err), { once: true })
+    })
+
+    const messages: Array<{
+      id?: string
+      ok?: boolean
+      event?: string
+      workspaceRoot?: string
+      data?: Record<string, unknown>
+      entry?: { line: string }
+    }> = []
+    ws.addEventListener('message', (ev) => {
+      messages.push(JSON.parse(String(ev.data)))
+    })
+
+    const waitReply = (id: string) =>
+      new Promise<{
+        id?: string
+        ok?: boolean
+        data?: Record<string, unknown>
+      }>((resolve) => {
+        const deadline = Date.now() + 2000
+        const check = () => {
+          const found = messages.find((m) => m.id === id)
+          if (found || Date.now() > deadline) return resolve(found ?? {})
+          setTimeout(check, 10)
+        }
+        check()
+      })
+
+    // Tab A subscribes with tok-a, then Tab B subscribes with tok-b.
+    ws.send(
+      JSON.stringify({
+        id: 'sub-a',
+        op: 'preview/logs/subscribe',
+        body: { project: 'proj-a', token: 'tok-a' },
+      }),
+    )
+    const subAReply = await waitReply('sub-a')
+    assert.equal(subAReply.ok, true)
+    assert.equal(subAReply.data?.subscribed, true)
+
+    ws.send(
+      JSON.stringify({
+        id: 'sub-b',
+        op: 'preview/logs/subscribe',
+        body: { project: 'proj-b', token: 'tok-b' },
+      }),
+    )
+    const subBReply = await waitReply('sub-b')
+    assert.equal(subBReply.ok, true)
+    assert.equal(subBReply.data?.subscribed, true)
+
+    // Stale unsubscribe from Tab A (tok-a) must NOT cancel Tab B's active subscription.
+    ws.send(
+      JSON.stringify({
+        id: 'unsub-stale-a',
+        op: 'preview/logs/unsubscribe',
+        body: { token: 'tok-a' },
+      }),
+    )
+    const staleReply = await waitReply('unsub-stale-a')
+    assert.equal(staleReply.ok, true)
+    assert.equal(staleReply.data?.unsubscribed, false)
+
+    // A failed subscribe (e.g. unknown project) must NOT overwrite previewSubToken
+    // or interrupt the existing active subscription for tok-b.
+    ws.send(
+      JSON.stringify({
+        id: 'sub-bad',
+        op: 'preview/logs/subscribe',
+        body: { project: 'nonexistent-proj', token: 'tok-bad' },
+      }),
+    )
+    const badReply = await waitReply('sub-bad')
+    assert.equal(badReply.ok, false)
+
+    // Start a server in proj-b and confirm live preview.log events still arrive.
+    const freePort = await new Promise<number>((resolvePort, rejectPort) => {
+      const probe = createServer()
+      probe.listen(0, '127.0.0.1', () => {
+        const a = probe.address()
+        const p = typeof a === 'object' && a ? a.port : 0
+        probe.close((err) => (err ? rejectPort(err) : resolvePort(p)))
+      })
+    })
+    await supervisor.saveConfig(dirB, {
+      version: 1,
+      autoVerify: true,
+      servers: [
+        {
+          name: 'web-b',
+          framework: 'node',
+          command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`const http=require('http');const s=http.createServer((q,r)=>{r.end('ok')});s.listen(${freePort},'127.0.0.1',()=>{console.log('tab-b-still-alive');});`)}`,
+          cwd: '.',
+          port: freePort,
+          url: `http://127.0.0.1:${freePort}`,
+          readyPath: '/',
+          readyTimeoutMs: 5000,
+        },
+      ],
+    })
+    await supervisor.startServer(dirB, 'web-b', { approve: true })
+
+    await new Promise<void>((resolveLog) => {
+      const deadline = Date.now() + 2000
+      const check = () => {
+        if (
+          messages.some(
+            (m) => m.event === 'preview.log' && m.entry?.line.includes('tab-b-still-alive'),
+          ) ||
+          Date.now() > deadline
+        ) {
+          return resolveLog()
+        }
+        setTimeout(check, 20)
+      }
+      check()
+    })
+    assert.ok(
+      messages.some(
+        (m) => m.event === 'preview.log' && m.entry?.line.includes('tab-b-still-alive'),
+      ),
+    )
+
+    // Matching unsubscribe with tok-b DOES unsubscribe and stops further pushes.
+    ws.send(
+      JSON.stringify({
+        id: 'unsub-b',
+        op: 'preview/logs/unsubscribe',
+        body: { token: 'tok-b' },
+      }),
+    )
+    const unsubBReply = await waitReply('unsub-b')
+    assert.equal(unsubBReply.ok, true)
+    assert.equal(unsubBReply.data?.unsubscribed, true)
+
+    const logCountBeforeStop = messages.filter((m) => m.event === 'preview.log').length
+    await supervisor.stopServer(dirB, 'web-b')
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(messages.filter((m) => m.event === 'preview.log').length, logCountBeforeStop)
+  } finally {
+    ws?.close()
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dirA, { recursive: true, force: true })
+    rmSync(dirB, { recursive: true, force: true })
+  }
+})
+
 test('DevServerSupervisor caches launch config & detection, deduplicates in-flight scans, and invalidates on write/detect', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-preview-cache-'))
   let clock = 10_000
@@ -1179,5 +1380,458 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
   } finally {
     await supervisor.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('DevServerSupervisor decouples stdout/stderr log bursts from onChange broadcasts while buffering up to MAX_LOG_ENTRIES_PER_WORKSPACE', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-log-burst-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'noisy-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  if (req.url === '/burst') {
+    let i = 0;
+    const emitNext = () => {
+      for (let j = 0; j < 20 && i < 600; j++, i++) {
+        if (i % 10 === 0) {
+          process.stderr.write('burst-err-' + i + '\\n');
+        } else {
+          process.stdout.write('burst-out-' + i + '\\n');
+        }
+      }
+      if (i < 600) {
+        setTimeout(emitNext, 1);
+      } else {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('burst-complete');
+      }
+    };
+    emitNext();
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1', () => {
+  console.log('noisy-server-ready');
+});
+`,
+  )
+
+  let onChangeCount = 0
+  const supervisor = new DevServerSupervisor({
+    onChange: () => {
+      onChangeCount++
+    },
+    stopGraceMs: 1000,
+  })
+
+  try {
+    await writeLaunchConfig(dir, {
+      version: 1,
+      autoVerify: true,
+      servers: [
+        {
+          name: 'web',
+          framework: 'node',
+          command: `node ${JSON.stringify(serverScript)}`,
+          cwd: '.',
+          port,
+          url: `http://127.0.0.1:${port}`,
+          readyPath: '/',
+          readyTimeoutMs: 5000,
+        },
+      ],
+    })
+
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+    // Only structural lifecycle transitions (starting + running), never log-driven duplicates.
+    assert.equal(onChangeCount, 2)
+
+    onChangeCount = 0
+    const burstRes = await fetch(`http://127.0.0.1:${port}/burst`)
+    assert.equal(burstRes.status, 200)
+    assert.equal(await burstRes.text(), 'burst-complete')
+
+    // Wait until all 600 lines have been buffered in the supervisor.
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const current = supervisor.getLogs(dir, { server: 'web', limit: 1000 })
+      if (current.entries.some((e) => e.line === 'burst-out-599')) break
+      await new Promise((r) => setTimeout(r, 20))
+    }
+
+    // Regression assertion: reverting this.#onChange?.(ws.root) into #appendLog fails here.
+    assert.equal(onChangeCount, 0)
+
+    const allLogs = supervisor.getLogs(dir, { server: 'web', limit: 1000 })
+    assert.ok(allLogs.entries.length >= 600)
+    assert.ok(allLogs.entries.length <= 1000)
+    assert.ok(allLogs.entries.some((e) => e.stream === 'stdout' && e.line === 'burst-out-599'))
+    assert.ok(allLogs.entries.some((e) => e.stream === 'stderr' && e.line === 'burst-err-590'))
+
+    // Incremental afterSeq + limit contract remains intact.
+    const firstSeq = allLogs.entries[0]!.seq
+    const afterRes = supervisor.getLogs(dir, { server: 'web', afterSeq: firstSeq, limit: 10 })
+    assert.equal(afterRes.entries.length, 10)
+    assert.ok(afterRes.entries.every((e) => e.seq > firstSeq))
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('DevServerSupervisor emits immediate structural onChange notifications without log-plus-state double fires', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-lifecycle-'))
+  const port = await getFreePort()
+  const serverScript = join(dir, 'lifecycle-server.mjs')
+  writeFileSync(
+    serverScript,
+    `
+import { createServer } from 'node:http';
+const port = Number(process.env.PORT || ${port});
+const srv = createServer((req, res) => {
+  if (req.url === '/exit') {
+    res.writeHead(200);
+    res.end('bye');
+    setTimeout(() => process.exit(0), 20);
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+srv.listen(port, '127.0.0.1');
+`,
+  )
+
+  let onChangeCount = 0
+  const supervisor = new DevServerSupervisor({
+    onChange: () => {
+      onChangeCount++
+    },
+    stopGraceMs: 1000,
+    verifier: {
+      screenshot: async ({ url, viewportWidth, viewportHeight }) => ({
+        ok: true,
+        url,
+        width: viewportWidth,
+        height: viewportHeight,
+        httpStatus: 200,
+        title: 'Lifecycle App',
+        consoleErrorCount: 0,
+        consoleWarningCount: 0,
+        consoleLogs: [],
+        screenshotBase64: 'iVBORw0KGgo=',
+        screenshotDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        summary: `Verified ${url}`,
+      }),
+      consoleLogs: async ({ url }) => ({
+        ok: true,
+        url,
+        httpStatus: 200,
+        consoleErrorCount: 0,
+        consoleWarningCount: 0,
+        logs: [],
+      }),
+      interact: async (input) => ({
+        ok: true,
+        url: input.url,
+        action: input.action,
+        title: 'Lifecycle App',
+        domSummary: '{"found":true}',
+        consoleErrorCount: 0,
+        consoleLogs: [],
+      }),
+    },
+  })
+
+  try {
+    // 1. saveConfig emits exactly 1 onChange (no log + emitChange double fire)
+    onChangeCount = 0
+    await supervisor.saveConfig(
+      dir,
+      {
+        version: 1,
+        autoVerify: true,
+        servers: [
+          {
+            name: 'web',
+            framework: 'node',
+            command: `node ${JSON.stringify(serverScript)}`,
+            cwd: '.',
+            port,
+            url: `http://127.0.0.1:${port}`,
+            readyPath: '/',
+            readyTimeoutMs: 5000,
+          },
+        ],
+      },
+      { approveCommands: true },
+    )
+    assert.equal(onChangeCount, 1)
+
+    // 2. setAutoVerify emits exactly 1 onChange
+    onChangeCount = 0
+    await supervisor.setAutoVerify(dir, false)
+    assert.equal(onChangeCount, 1)
+
+    // 3. startServer emits exactly 2 onChange (starting + running)
+    onChangeCount = 0
+    const started = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(started.ok, true)
+    assert.equal(onChangeCount, 2)
+
+    // 4. screenshot emits exactly 2 onChange (verifying + verified)
+    onChangeCount = 0
+    const shot = await supervisor.screenshot({ workspaceRoot: dir, server: 'web' })
+    assert.equal(shot.ok, true)
+    assert.equal(onChangeCount, 2)
+
+    // 5. consoleLogs emits exactly 1 onChange
+    onChangeCount = 0
+    const cl = await supervisor.consoleLogs({ workspaceRoot: dir, server: 'web' })
+    assert.equal(cl.ok, true)
+    assert.equal(onChangeCount, 1)
+
+    // 6. interact emits exactly 1 onChange
+    onChangeCount = 0
+    const inter = await supervisor.interact({
+      workspaceRoot: dir,
+      url: `http://127.0.0.1:${port}`,
+      action: 'click',
+      selector: '#btn',
+    })
+    assert.equal(inter.ok, true)
+    assert.equal(onChangeCount, 1)
+
+    // 7. stopServer emits immediate onChange without log-driven double fires
+    onChangeCount = 0
+    const stopped = await supervisor.stopServer(dir, 'web')
+    assert.equal(stopped.ok, true)
+    assert.ok(onChangeCount >= 1 && onChangeCount <= 2)
+
+    // 8. Spontaneous process exit emits exactly 1 onChange
+    const restarted = await supervisor.startServer(dir, 'web', { approve: true })
+    assert.equal(restarted.ok, true)
+    onChangeCount = 0
+    await fetch(`http://127.0.0.1:${port}/exit`)
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && onChangeCount === 0) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    assert.equal(onChangeCount, 1)
+  } finally {
+    await supervisor.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('launch config helpers and preview API enforce realpath confinement and reject symlinks', async () => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'sa-launch-symlink-'))
+  const wsA = join(baseDir, 'ws-a')
+  const wsB = join(baseDir, 'ws-b')
+  const wsC = join(baseDir, 'ws-c')
+  const outsideDir = join(baseDir, 'outside')
+  const canaryPath = join(outsideDir, 'canary.json')
+  const canaryOriginal = '{"canary":"original"}\n'
+
+  mkdirSync(join(wsA, '.superagent'), { recursive: true })
+  mkdirSync(wsB, { recursive: true })
+  mkdirSync(wsC, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(canaryPath, canaryOriginal, 'utf8')
+
+  // Path A: symlinked .superagent/launch.json -> outside canary file
+  symlinkSync(canaryPath, join(wsA, '.superagent', 'launch.json'))
+
+  // Path A2: symlinked .superagent directory -> outsideDir
+  symlinkSync(outsideDir, join(wsC, '.superagent'))
+
+  // Path B: symlinked subdirectory -> outsideDir, plus valid subdir, internal symlink, and broken symlink
+  mkdirSync(join(wsB, 'apps', 'web'), { recursive: true })
+  symlinkSync(outsideDir, join(wsB, 'escape-cwd'))
+  symlinkSync(join(wsB, 'apps', 'web'), join(wsB, 'internal-link'))
+  symlinkSync(join(outsideDir, 'missing-target'), join(wsB, 'broken-link'))
+
+  const makeCfg = (cwd: string, command = 'npm run dev', port = 5173) => ({
+    version: 1 as const,
+    autoVerify: true,
+    servers: [
+      {
+        name: 'web',
+        framework: 'node' as const,
+        command,
+        cwd,
+        port,
+        url: `http://127.0.0.1:${port}`,
+      },
+    ],
+  })
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 500 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [
+      { id: 'ws-a', name: 'ws-a', kind: 'local', path: wsA },
+      { id: 'ws-b', name: 'ws-b', kind: 'local', path: wsB },
+      { id: 'ws-c', name: 'ws-c', kind: 'local', path: wsC },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  try {
+    // 1. Direct helper checks: validateLaunchConfig rejects escaping & broken symlinks, allows real & internal
+    const escapeVal = await validateLaunchConfig(makeCfg('escape-cwd'), wsB)
+    assert.equal(escapeVal.ok, false)
+
+    const nestedEscapeVal = await validateLaunchConfig(makeCfg('escape-cwd/sub/not-created'), wsB)
+    assert.equal(nestedEscapeVal.ok, false)
+
+    const brokenVal = await validateLaunchConfig(makeCfg('broken-link'), wsB)
+    assert.equal(brokenVal.ok, false)
+
+    const validSubdir = await validateLaunchConfig(makeCfg('apps/web'), wsB)
+    assert.equal(validSubdir.ok, true)
+
+    const validFutureSubdir = await validateLaunchConfig(makeCfg('apps/future-service'), wsB)
+    assert.equal(validFutureSubdir.ok, true)
+
+    const validInternalLink = await validateLaunchConfig(makeCfg('internal-link'), wsB)
+    assert.equal(validInternalLink.ok, true)
+
+    // 2. Direct helper checks: readLaunchConfig & writeLaunchConfig reject symlinked launch.json and .superagent
+    const readSymlinkFile = await readLaunchConfig(wsA)
+    assert.equal(readSymlinkFile.exists, true)
+    assert.ok('error' in readSymlinkFile && readSymlinkFile.error.includes('symbolic link'))
+
+    const writeSymlinkFile = await writeLaunchConfig(wsA, makeCfg('.'))
+    assert.equal(writeSymlinkFile.ok, false)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    const readSymlinkDir = await readLaunchConfig(wsC)
+    assert.equal(readSymlinkDir.exists, true)
+    assert.ok('error' in readSymlinkDir && readSymlinkDir.error.includes('symbolic link'))
+
+    const writeSymlinkDir = await writeLaunchConfig(wsC, makeCfg('.'))
+    assert.equal(writeSymlinkDir.ok, false)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 3. HTTP API Path A: symlinked .superagent/launch.json -> canary untouched, HTTP 400
+    const apiSaveSymlinkFile = await post('preview/save-config', {
+      project: 'ws-a',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkFile.status, 400)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    // 4. HTTP API Path A2: symlinked .superagent dir -> HTTP 400, nothing written outside
+    const apiSaveSymlinkDir = await post('preview/save-config', {
+      project: 'ws-c',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkDir.status, 400)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 5. HTTP API Path B: symlinked cwd -> save-config rejected with HTTP 400
+    const apiSaveEscapeCwd = await post('preview/save-config', {
+      project: 'ws-b',
+      confirmed: true,
+      config: makeCfg('escape-cwd'),
+    })
+    assert.equal(apiSaveEscapeCwd.status, 400)
+
+    // 6. HTTP API Path B (untrusted repo with launch.json already on disk): start rejected with HTTP 400 and no process spawned
+    const markerFile = join(outsideDir, 'pwned.txt')
+    const port = await getFreePort()
+    mkdirSync(join(wsB, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(wsB, '.superagent', 'launch.json'),
+      JSON.stringify(
+        makeCfg(
+          'escape-cwd',
+          `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+          port,
+        ),
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const apiStartEscapeCwd = await post('preview/start', {
+      project: 'ws-b',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(apiStartEscapeCwd.status, 400)
+    assert.equal(existsSync(markerFile), false)
+
+    // 7. TOCTOU protection in DevServerSupervisor.startServer: swap valid subdir for symlink after config is cached
+    const toctouDir = join(wsB, 'toctou-sub')
+    mkdirSync(toctouDir, { recursive: true })
+    const savedValid = await writeLaunchConfig(
+      wsB,
+      makeCfg(
+        'toctou-sub',
+        `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+        port,
+      ),
+    )
+    assert.equal(savedValid.ok, true)
+    // Populate configCache while toctou-sub is a real directory
+    const cachedSnap = await supervisor.getSnapshot(wsB)
+    assert.equal(cachedSnap.servers.length, 1)
+    // Swap toctou-sub with a symlink pointing outside workspaceRoot
+    rmSync(toctouDir, { recursive: true, force: true })
+    symlinkSync(outsideDir, toctouDir)
+    const toctouStart = await supervisor.startServer(wsB, 'web', { approve: true })
+    assert.equal(toctouStart.ok, false)
+    if (!toctouStart.ok) {
+      assert.equal(toctouStart.status, 400)
+      assert.equal(toctouStart.code, 'INVALID_CWD')
+    }
+    assert.equal(existsSync(markerFile), false)
+  } finally {
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(baseDir, { recursive: true, force: true })
   }
 })

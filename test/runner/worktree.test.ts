@@ -1,7 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { Runner } from '../../src/adapters/runner/runner.ts'
@@ -9,7 +17,9 @@ import {
   bareMirrorDirFor,
   cleanupTicketWorktree,
   copyWorktreeIncludes,
+  prepareGitWorkspace,
   prepareLocalWorkspace,
+  withRepoLock,
   worktreeBranchName,
   worktreeDirFor,
 } from '../../src/adapters/runner/worktree.ts'
@@ -704,5 +714,509 @@ test('5,000-file worktree prepare and fallback cleanup keep event-loop max delay
   assert.ok(
     cleanMaxMs < 25,
     `expected fallback cleanupTicketWorktree max event-loop delay < 25 ms, got ${cleanMaxMs.toFixed(2)} ms`,
+  )
+})
+
+function resolveRealGit(): string {
+  return execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+}
+
+async function withGitShim<T>(
+  binDir: string,
+  scriptBody: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  mkdirSync(binDir, { recursive: true })
+  const shimPath = join(binDir, 'git')
+  writeFileSync(
+    shimPath,
+    `#!/usr/bin/env bash
+set -euo pipefail
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ $# -ge 2 ]; do
+  shift 2
+done
+${scriptBody}
+`,
+    'utf8',
+  )
+  chmodSync(shimPath, 0o755)
+  const prevPath = process.env.PATH ?? ''
+  process.env.PATH = `${binDir}:${prevPath}`
+  try {
+    return await fn()
+  } finally {
+    process.env.PATH = prevPath
+  }
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 4000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((r) => setTimeout(r, 15))
+  }
+  return predicate()
+}
+
+test('two distinct tickets overlap working-tree checkout outside withRepoLock for local and remote repos', async () => {
+  const root = tempDir('sa-wt-checkout-overlap-')
+  const realGit = resolveRealGit()
+  const localRepo = join(root, 'local-repo')
+  const bareRemote = join(root, 'remote.git')
+  const workRoot = join(root, 'work')
+  const barrierDir = join(root, 'barrier')
+  mkdirSync(barrierDir, { recursive: true })
+
+  initGitRepo(localRepo, { 'README.md': 'overlap-test\n', 'src/index.ts': 'export const x = 1\n' })
+  execFileSync(realGit, ['clone', '--bare', localRepo, bareRemote], { stdio: 'ignore' })
+
+  const localWtA = worktreeDirFor(workRoot, 'local-proj', 'local-a')
+  const localWtB = worktreeDirFor(workRoot, 'local-proj', 'local-b')
+  const gitWtA = worktreeDirFor(workRoot, 'remote-proj', 'git-a')
+  const gitWtB = worktreeDirFor(workRoot, 'remote-proj', 'git-b')
+
+  // When checkout --force runs for ticket A, touch *-a-entered and wait for *-b-entered.
+  // If withRepoLock were held across checkout, ticket B could never reach checkout --force
+  // and ticket A would time out.
+  const shimScript = `
+REAL_GIT=${JSON.stringify(realGit)}
+BARRIER_DIR=${JSON.stringify(barrierDir)}
+LOCAL_A=${JSON.stringify(localWtA)}
+LOCAL_B=${JSON.stringify(localWtB)}
+GIT_A=${JSON.stringify(gitWtA)}
+GIT_B=${JSON.stringify(gitWtB)}
+
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
+if [ "\${1:-}" = "-C" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force" ]; then
+  TARGET="\${2:-}"
+  if [ "$TARGET" = "$LOCAL_A" ]; then
+    touch "$BARRIER_DIR/local-a-entered"
+    for _ in $(seq 1 300); do
+      [ -f "$BARRIER_DIR/local-b-entered" ] && break
+      sleep 0.01
+    done
+    [ -f "$BARRIER_DIR/local-b-entered" ] || { echo "local checkout barrier timeout" >&2; exit 1; }
+  elif [ "$TARGET" = "$LOCAL_B" ]; then
+    touch "$BARRIER_DIR/local-b-entered"
+  elif [ "$TARGET" = "$GIT_A" ]; then
+    touch "$BARRIER_DIR/git-a-entered"
+    for _ in $(seq 1 300); do
+      [ -f "$BARRIER_DIR/git-b-entered" ] && break
+      sleep 0.01
+    done
+    [ -f "$BARRIER_DIR/git-b-entered" ] || { echo "git checkout barrier timeout" >&2; exit 1; }
+  elif [ "$TARGET" = "$GIT_B" ]; then
+    touch "$BARRIER_DIR/git-b-entered"
+  fi
+fi
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
+`
+
+  await withGitShim(join(root, 'bin'), shimScript, async () => {
+    const localWs: Extract<ProjectWorkspace, { kind: 'local' }> = {
+      kind: 'local',
+      name: 'local-proj',
+      path: localRepo,
+      isolation: 'worktree',
+    }
+    const [resLocalA, resLocalB] = await Promise.all([
+      prepareLocalWorkspace({ workRoot, shortName: 'local-a', workspace: localWs }),
+      prepareLocalWorkspace({ workRoot, shortName: 'local-b', workspace: localWs }),
+    ])
+    assert.equal(existsSync(join(barrierDir, 'local-a-entered')), true)
+    assert.equal(existsSync(join(barrierDir, 'local-b-entered')), true)
+    assert.equal(resLocalA.created, true)
+    assert.equal(resLocalB.created, true)
+    assert.equal(readFileSync(join(resLocalA.dir, 'README.md'), 'utf8'), 'overlap-test\n')
+    assert.equal(readFileSync(join(resLocalB.dir, 'README.md'), 'utf8'), 'overlap-test\n')
+
+    const gitWs: Extract<ProjectWorkspace, { kind: 'git' }> = {
+      kind: 'git',
+      name: 'remote-proj',
+      gitUrl: `file://${bareRemote}`,
+    }
+    const [resGitA, resGitB] = await Promise.all([
+      prepareGitWorkspace({ workRoot, shortName: 'git-a', workspace: gitWs }),
+      prepareGitWorkspace({ workRoot, shortName: 'git-b', workspace: gitWs }),
+    ])
+    assert.equal(existsSync(join(barrierDir, 'git-a-entered')), true)
+    assert.equal(existsSync(join(barrierDir, 'git-b-entered')), true)
+    assert.equal(resGitA.created, true)
+    assert.equal(resGitB.created, true)
+    assert.equal(readFileSync(join(resGitA.dir, 'README.md'), 'utf8'), 'overlap-test\n')
+    assert.equal(readFileSync(join(resGitB.dir, 'README.md'), 'utf8'), 'overlap-test\n')
+  })
+})
+
+test('eight concurrent prepareGitWorkspace calls coalesce git fetch and same-ticket callers serialize via withWorktreeLock', async () => {
+  const root = tempDir('sa-wt-fetch-coalesce-')
+  const realGit = resolveRealGit()
+  const seedRepo = join(root, 'seed')
+  const bareRemote = join(root, 'remote.git')
+  const workRoot = join(root, 'work')
+  const fetchLog = join(root, 'fetch.log')
+  const stateDir = join(root, 'state')
+  mkdirSync(stateDir, { recursive: true })
+
+  initGitRepo(seedRepo, { 'README.md': 'coalesce-v1\n' })
+  execFileSync(realGit, ['clone', '--bare', seedRepo, bareRemote], { stdio: 'ignore' })
+
+  const gitWs: Extract<ProjectWorkspace, { kind: 'git' }> = {
+    kind: 'git',
+    name: 'remote-burst',
+    gitUrl: `file://${bareRemote}`,
+  }
+
+  // Warm up the bare mirror so the burst measures steady-state coalescing.
+  await prepareGitWorkspace({ workRoot, shortName: 'warmup', workspace: gitWs })
+
+  const sameWt = worktreeDirFor(workRoot, 'remote-burst', 'same-git-ticket')
+  const shimScript = `
+REAL_GIT=${JSON.stringify(realGit)}
+FETCH_LOG=${JSON.stringify(fetchLog)}
+STATE_DIR=${JSON.stringify(stateDir)}
+SAME_WT=${JSON.stringify(sameWt)}
+
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
+if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--prune" ]; then
+  echo "fetch" >> "$FETCH_LOG"
+  sleep 0.15
+fi
+
+if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$SAME_WT" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force" ]; then
+  touch "$STATE_DIR/same-checkout-entered"
+  for _ in $(seq 1 300); do
+    [ -f "$STATE_DIR/release-same-checkout" ] && break
+    sleep 0.01
+  done
+fi
+
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
+`
+
+  await withGitShim(join(root, 'bin'), shimScript, async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        prepareGitWorkspace({ workRoot, shortName: `burst-${i}`, workspace: gitWs }),
+      ),
+    )
+
+    const fetchLines = readFileSync(fetchLog, 'utf8').trim().split('\n').filter(Boolean)
+    assert.equal(
+      fetchLines.length,
+      1,
+      `expected exactly 1 coalesced git fetch --prune origin across 8 concurrent callers, got ${fetchLines.length}`,
+    )
+
+    const dirs = new Set(results.map((r) => r.dir))
+    assert.equal(dirs.size, 8)
+    for (let i = 0; i < 8; i++) {
+      assert.equal(results[i].created, true)
+      assert.equal(results[i].isolated, true)
+      assert.equal(readFileSync(join(results[i].dir, 'README.md'), 'utf8'), 'coalesce-v1\n')
+      assert.equal(
+        git(results[i].dir, 'rev-parse', '--abbrev-ref', 'HEAD'),
+        worktreeBranchName(`burst-${i}`),
+      )
+    }
+
+    // Same-ticket prepareGitWorkspace callers must wait until checkout --force completes.
+    let sameBResolvedEarly = false
+    const sameA = prepareGitWorkspace({ workRoot, shortName: 'same-git-ticket', workspace: gitWs })
+    const entered = await waitUntil(() => existsSync(join(stateDir, 'same-checkout-entered')))
+    assert.equal(entered, true, 'expected sameA to enter checkout --force')
+
+    const sameB = prepareGitWorkspace({
+      workRoot,
+      shortName: 'same-git-ticket',
+      workspace: gitWs,
+    }).then((res) => {
+      if (!existsSync(join(stateDir, 'release-same-checkout'))) sameBResolvedEarly = true
+      assert.equal(readFileSync(join(res.dir, 'README.md'), 'utf8'), 'coalesce-v1\n')
+      return res
+    })
+
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(sameBResolvedEarly, false, 'sameB must wait for sameA checkout --force to finish')
+    writeFileSync(join(stateDir, 'release-same-checkout'), 'ok\n', 'utf8')
+
+    const [resA, resB] = await Promise.all([sameA, sameB])
+    assert.equal(resA.dir, resB.dir)
+    assert.equal([resA.created, resB.created].filter(Boolean).length, 1)
+  })
+})
+
+test('cleanupTicketWorktree deletes worktree directory outside withRepoLock and prunes under lock', async () => {
+  const root = tempDir('sa-wt-cleanup-lock-')
+  const localRepo = join(root, 'local-repo')
+  const bareRemote = join(root, 'remote.git')
+  const workRoot = join(root, 'work')
+  initGitRepo(localRepo, { 'README.md': 'cleanup-test\n' })
+  execFileSync('git', ['clone', '--bare', localRepo, bareRemote], { stdio: 'ignore' })
+
+  const localWs: Extract<ProjectWorkspace, { kind: 'local' }> = {
+    kind: 'local',
+    name: 'local-clean',
+    path: localRepo,
+    isolation: 'worktree',
+  }
+  const localPrepared = await prepareLocalWorkspace({
+    workRoot,
+    shortName: 'clean-local',
+    workspace: localWs,
+  })
+  assert.equal(existsSync(localPrepared.dir), true)
+
+  const repoRoot = git(localRepo, 'rev-parse', '--show-toplevel')
+  let localCleanupPromise!: Promise<void>
+  await withRepoLock(repoRoot, async () => {
+    localCleanupPromise = cleanupTicketWorktree({
+      workRoot,
+      shortName: 'clean-local',
+      workspace: localWs,
+    })
+    const deletedWhileLocked = await waitUntil(() => !existsSync(localPrepared.dir))
+    assert.equal(
+      deletedWhileLocked,
+      true,
+      'expected local worktree directory to be deleted while withRepoLock is held',
+    )
+  })
+  await localCleanupPromise
+  assert.doesNotMatch(
+    git(localRepo, 'worktree', 'list', '--porcelain'),
+    new RegExp(localPrepared.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  )
+
+  const gitUrl = `file://${bareRemote}`
+  const gitWs: Extract<ProjectWorkspace, { kind: 'git' }> = {
+    kind: 'git',
+    name: 'git-clean',
+    gitUrl,
+  }
+  const gitPrepared = await prepareGitWorkspace({
+    workRoot,
+    shortName: 'clean-git',
+    workspace: gitWs,
+  })
+  assert.equal(existsSync(gitPrepared.dir), true)
+
+  const mirrorDir = bareMirrorDirFor(workRoot, gitUrl)
+  let gitCleanupPromise!: Promise<void>
+  await withRepoLock(mirrorDir, async () => {
+    gitCleanupPromise = cleanupTicketWorktree({
+      workRoot,
+      shortName: 'clean-git',
+      workspace: gitWs,
+    })
+    const deletedWhileLocked = await waitUntil(() => !existsSync(gitPrepared.dir))
+    assert.equal(
+      deletedWhileLocked,
+      true,
+      'expected git mirror worktree directory to be deleted while withRepoLock is held',
+    )
+  })
+  await gitCleanupPromise
+  const mirrorWorktrees = execFileSync(
+    'git',
+    ['--git-dir', mirrorDir, 'worktree', 'list', '--porcelain'],
+    {
+      encoding: 'utf8',
+    },
+  )
+  assert.doesNotMatch(
+    mirrorWorktrees,
+    new RegExp(gitPrepared.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  )
+})
+
+test('failed second-phase checkout cleans up directory and admin entry for clean retry, and stale admin entries self-heal', async () => {
+  const root = tempDir('sa-wt-checkout-retry-')
+  const realGit = resolveRealGit()
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  const failOnceMarker = join(root, 'failed-once')
+  initGitRepo(repoDir, { 'README.md': 'retry-ok\n' })
+
+  const ws: Extract<ProjectWorkspace, { kind: 'local' }> = {
+    kind: 'local',
+    name: 'repo',
+    path: repoDir,
+    isolation: 'worktree',
+  }
+  const failWt = worktreeDirFor(workRoot, 'repo', 'fail-checkout')
+
+  const shimScript = `
+REAL_GIT=${JSON.stringify(realGit)}
+FAIL_WT=${JSON.stringify(failWt)}
+FAIL_ONCE=${JSON.stringify(failOnceMarker)}
+
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
+if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "$FAIL_WT" ] && [ "\${3:-}" = "checkout" ] && [ "\${4:-}" = "--force" ]; then
+  if [ ! -f "$FAIL_ONCE" ]; then
+    touch "$FAIL_ONCE"
+    echo "simulated checkout failure" >&2
+    exit 1
+  fi
+fi
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
+`
+
+  await withGitShim(join(root, 'bin'), shimScript, async () => {
+    await assert.rejects(
+      prepareLocalWorkspace({ workRoot, shortName: 'fail-checkout', workspace: ws }),
+    )
+    assert.equal(existsSync(failWt), false, 'failed checkout must remove worktree directory')
+    assert.doesNotMatch(
+      git(repoDir, 'worktree', 'list', '--porcelain'),
+      new RegExp(failWt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+      'failed checkout must prune .git/worktrees admin entry',
+    )
+
+    // Subsequent retry succeeds cleanly.
+    const retried = await prepareLocalWorkspace({
+      workRoot,
+      shortName: 'fail-checkout',
+      workspace: ws,
+    })
+    assert.equal(retried.created, true)
+    assert.equal(readFileSync(join(retried.dir, 'README.md'), 'utf8'), 'retry-ok\n')
+  })
+
+  // Stale worktree admin entry (directory manually deleted without prune) self-heals on retry.
+  const staleFirst = await prepareLocalWorkspace({
+    workRoot,
+    shortName: 'stale-ticket',
+    workspace: ws,
+  })
+  rmSync(staleFirst.dir, { recursive: true, force: true })
+  assert.match(
+    git(repoDir, 'worktree', 'list', '--porcelain'),
+    new RegExp(staleFirst.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  )
+
+  const staleRetried = await prepareLocalWorkspace({
+    workRoot,
+    shortName: 'stale-ticket',
+    workspace: ws,
+  })
+  assert.equal(staleRetried.created, true)
+  assert.equal(readFileSync(join(staleRetried.dir, 'README.md'), 'utf8'), 'retry-ok\n')
+})
+
+test('fetchMirror waits for withRepoLock(mirrorDir) before running git fetch while coalescing concurrent callers', async () => {
+  const root = tempDir('sa-wt-fetch-lock-')
+  const realGit = resolveRealGit()
+  const seedRepo = join(root, 'seed')
+  const bareRemote = join(root, 'remote.git')
+  const workRoot = join(root, 'work')
+  const fetchLog = join(root, 'fetch.log')
+
+  initGitRepo(seedRepo, { 'README.md': 'lock-v1\n' })
+  execFileSync(realGit, ['clone', '--bare', seedRepo, bareRemote], { stdio: 'ignore' })
+
+  const gitUrl = `file://${bareRemote}`
+  const gitWs: Extract<ProjectWorkspace, { kind: 'git' }> = {
+    kind: 'git',
+    name: 'remote-lock',
+    gitUrl,
+  }
+
+  // Warm up the bare mirror so ensureBareMirror takes the fast path.
+  await prepareGitWorkspace({ workRoot, shortName: 'warmup', workspace: gitWs })
+  const mirrorDir = bareMirrorDirFor(workRoot, gitUrl)
+
+  const shimScript = `
+REAL_GIT=${JSON.stringify(realGit)}
+FETCH_LOG=${JSON.stringify(fetchLog)}
+
+ORIG_ARGS=("$@")
+while [ "\${1:-}" = "-c" ] && [ "$#" -ge 2 ]; do
+  shift 2
+done
+
+if [ "\${1:-}" = "--git-dir" ] && [ "\${3:-}" = "fetch" ] && [ "\${4:-}" = "--prune" ]; then
+  echo "fetch" >> "$FETCH_LOG"
+  sleep 0.1
+fi
+
+exec "$REAL_GIT" "\${ORIG_ARGS[@]}"
+`
+
+  await withGitShim(join(root, 'bin'), shimScript, async () => {
+    let pendingPair!: Promise<
+      [
+        Awaited<ReturnType<typeof prepareGitWorkspace>>,
+        Awaited<ReturnType<typeof prepareGitWorkspace>>,
+      ]
+    >
+    await withRepoLock(mirrorDir, async () => {
+      pendingPair = Promise.all([
+        prepareGitWorkspace({ workRoot, shortName: 'locked-fetch-a', workspace: gitWs }),
+        prepareGitWorkspace({ workRoot, shortName: 'locked-fetch-b', workspace: gitWs }),
+      ])
+      await new Promise((r) => setTimeout(r, 80))
+      assert.equal(
+        existsSync(fetchLog),
+        false,
+        'git fetch --prune origin must wait for withRepoLock(mirrorDir)',
+      )
+    })
+
+    const [resA, resB] = await pendingPair
+    assert.equal(resA.created, true)
+    assert.equal(resB.created, true)
+    const fetchLines = readFileSync(fetchLog, 'utf8').trim().split('\n').filter(Boolean)
+    assert.equal(
+      fetchLines.length,
+      1,
+      `expected 1 coalesced fetch after lock release, got ${fetchLines.length}`,
+    )
+  })
+})
+
+test('cleanupTicketWorktree unlocks and prunes a manually locked worktree', async () => {
+  const root = tempDir('sa-wt-locked-cleanup-')
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, { 'README.md': 'locked\n' })
+
+  const ws: Extract<ProjectWorkspace, { kind: 'local' }> = {
+    kind: 'local',
+    name: 'repo',
+    path: repoDir,
+    isolation: 'worktree',
+  }
+  const prepared = await prepareLocalWorkspace({
+    workRoot,
+    shortName: 'locked-ticket',
+    workspace: ws,
+  })
+  git(repoDir, 'worktree', 'lock', prepared.dir)
+  assert.match(git(repoDir, 'worktree', 'list', '--porcelain'), /locked/)
+
+  await cleanupTicketWorktree({
+    workRoot,
+    shortName: 'locked-ticket',
+    workspace: ws,
+  })
+
+  assert.equal(existsSync(prepared.dir), false)
+  assert.doesNotMatch(
+    git(repoDir, 'worktree', 'list', '--porcelain'),
+    new RegExp(prepared.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
   )
 })
