@@ -543,6 +543,311 @@ void main() {
     expect(paint.painter, isNull);
   });
 
+  testWidgets(
+    'keyboard Ctrl+C copies multi-line selection with newlines even without QuoteIntentScope',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      const line1 = 'alpha bravo charlie delta echo';
+      const line2 = 'foxtrot golf hotel india juliet';
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: UniformSelectionArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(line1, key: Key('kbdCopy.line1')),
+                      Text(line2, key: Key('kbdCopy.line2')),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Offset charPoint(Finder finder, int charIndex, double fraction) {
+        final richText = find.descendant(
+          of: finder,
+          matching: find.byType(RichText),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(richText);
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: charIndex, extentOffset: charIndex + 1),
+        );
+        final box = boxes.first;
+        return paragraph.localToGlobal(
+          Offset(
+            box.left + (box.right - box.left) * fraction,
+            (box.top + box.bottom) / 2,
+          ),
+        );
+      }
+
+      final line1Finder = find.byKey(const Key('kbdCopy.line1'));
+      final line2Finder = find.byKey(const Key('kbdCopy.line2'));
+      final gesture = await tester.startGesture(
+        charPoint(line1Finder, 6, 0.25),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await gesture.moveTo(charPoint(line2Finder, 7, 0.75));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copied, 'bravo charlie delta echo\nfoxtrot ');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'selectedPlainText orders virtualized ListView rows visually after scrolling up',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      final scrollController = ScrollController();
+      addTearDown(scrollController.dispose);
+      final quoted = <String>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QuoteIntentScope(
+              handleQuote: (text, {target}) => quoted.add(text),
+              child: Center(
+                child: SizedBox(
+                  width: 400,
+                  height: 200,
+                  child: UniformSelectionArea(
+                    child: Builder(
+                      builder: (context) {
+                        final registrar = SelectionContainer.maybeOf(context);
+                        return ListView.builder(
+                          controller: scrollController,
+                          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+                          itemCount: 60,
+                          itemBuilder: (context, index) {
+                            final row = SizedBox(
+                              height: 24,
+                              child: Text(
+                                'row-${index.toString().padLeft(2, '0')} payload text',
+                                key: ValueKey<String>('virt.row.$index'),
+                              ),
+                            );
+                            return registrar == null
+                                ? row
+                                : SelectionRegistrarScope(
+                                    registrar: registrar,
+                                    child: row,
+                                  );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Jump to bottom first so later rows (52..59) mount before earlier rows.
+      scrollController.jumpTo(scrollController.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      // Scroll up by 3 rows so rows 49..51 mount AFTER rows 52..56.
+      scrollController.jumpTo(scrollController.position.maxScrollExtent - 72);
+      await tester.pumpAndSettle();
+
+      final upperRow = find.byKey(const ValueKey<String>('virt.row.50'));
+      final lowerRow = find.byKey(const ValueKey<String>('virt.row.53'));
+      expect(upperRow, findsOneWidget);
+      expect(lowerRow, findsOneWidget);
+
+      final upperRect = tester.getRect(upperRow);
+      final lowerRect = tester.getRect(lowerRow);
+      final gesture = await tester.startGesture(
+        Offset(upperRect.left + 2, upperRect.center.dy),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await gesture.moveTo(Offset(lowerRect.right - 2, lowerRect.center.dy));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+
+      // Keyboard Ctrl+C must preserve visual top-to-bottom order and newlines.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(
+        copied,
+        'row-50 payload text\n'
+        'row-51 payload text\n'
+        'row-52 payload text\n'
+        'row-53 payload text',
+      );
+
+      // Right-click quote must also preserve visual top-to-bottom order.
+      await rightClickOn(tester, upperRect.center);
+      await tester.pumpAndSettle();
+      expect(find.text('引用'), findsOneWidget);
+      await tester.tap(find.text('引用'));
+      await tester.pumpAndSettle();
+
+      expect(quoted, [
+        'row-50 payload text\n'
+            'row-51 payload text\n'
+            'row-52 payload text\n'
+            'row-53 payload text',
+      ]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'CopySelectionTextIntent passes through when selection is empty or focus is in a nested EditableText',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      final textController = TextEditingController(text: 'editable field text');
+      addTearDown(textController.dispose);
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: UniformSelectionArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('outer static text'),
+                      TextField(
+                        key: const Key('nested.textField'),
+                        controller: textController,
+                        focusNode: focusNode,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // With empty selection and no EditableText focused, Ctrl+C is disabled
+      // and must not write to the clipboard.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(copied, isNull);
+
+      // Focus the nested TextField, select text inside it, and press Ctrl+C:
+      // UniformSelectionArea must defer to EditableText's default copy action.
+      focusNode.requestFocus();
+      await tester.pumpAndSettle();
+      textController.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 8,
+      );
+      await tester.pump();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copied, 'editable');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   group('normalizeQuotedSelection', () {
     test('trims per-line trailing whitespace and outer blank lines', () {
       expect(normalizeQuotedSelection('\n\n  hello  \n\n'), 'hello');

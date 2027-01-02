@@ -659,6 +659,64 @@ void main() {
       expect(httpRequests, 0);
     });
 
+    test('previewSubscribeLogs and previewUnsubscribeLogs forward subscription token over WS', () async {
+      final channel = _FakeWsChannel();
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:7788',
+        token: 'tok-alice',
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        wsConnector: (_) => channel,
+      );
+      addTearDown(client.close);
+      await client.connectWebSocket();
+
+      final sent = <Map<String, dynamic>>[];
+      final outSub = channel._outgoing.stream.listen((raw) {
+        final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+        sent.add(frame);
+        final id = frame['id'] as String;
+        if (frame['op'] == 'preview/logs/subscribe') {
+          channel.push(
+            jsonEncode({
+              'id': id,
+              'ok': true,
+              'data': {'workspaceRoot': '/repo', 'subscribed': true},
+            }),
+          );
+        } else {
+          channel.push(
+            jsonEncode({
+              'id': id,
+              'ok': true,
+              'data': {'unsubscribed': true},
+            }),
+          );
+        }
+      });
+      addTearDown(outSub.cancel);
+
+      expect(
+        await client.previewSubscribeLogs(
+          project: 'web',
+          token: 'preview-sub-42',
+        ),
+        isTrue,
+      );
+      await client.previewUnsubscribeLogs(token: 'preview-sub-42');
+
+      expect(sent, hasLength(2));
+      expect(sent[0]['op'], 'preview/logs/subscribe');
+      expect(
+        (sent[0]['body'] as Map<String, dynamic>)['token'],
+        'preview-sub-42',
+      );
+      expect(sent[1]['op'], 'preview/logs/unsubscribe');
+      expect(
+        (sent[1]['body'] as Map<String, dynamic>)['token'],
+        'preview-sub-42',
+      );
+    });
+
     test('stalled HTTP RPC and health() calls reject with 408 within configured timeouts', () async {
       final stalledHttp = MockClient((_) => Completer<http.Response>().future);
       final client = SuperAgentClient(
@@ -2665,5 +2723,30 @@ void main() {
         expect(seenBodies[1]['force'], isTrue);
       },
     );
+  });
+
+  group('Native superagent:// URL scheme manifests', () {
+    test('macOS Info.plist registers CFBundleURLTypes for superagent://', () {
+      final plist = File('macos/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<key>CFBundleURLTypes</key>'));
+      expect(plist, contains('<string>dev.superagent.superagent</string>'));
+      expect(plist, contains('<string>superagent</string>'));
+    });
+
+    test('iOS Info.plist registers CFBundleURLTypes for superagent://', () {
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<key>CFBundleURLTypes</key>'));
+      expect(plist, contains('<string>dev.superagent.superagent</string>'));
+      expect(plist, contains('<string>superagent</string>'));
+    });
+
+    test('AndroidManifest.xml registers ACTION_VIEW intent filter for superagent://', () {
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      expect(manifest, contains('android.intent.action.VIEW'));
+      expect(manifest, contains('android.intent.category.DEFAULT'));
+      expect(manifest, contains('android.intent.category.BROWSABLE'));
+      expect(manifest, contains('android:scheme="superagent"'));
+    });
   });
 }

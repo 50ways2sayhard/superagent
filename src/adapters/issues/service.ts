@@ -2,7 +2,6 @@
 // Strictly read-only: never mutates remote issue state, assignees, or comments.
 import { execFile } from 'node:child_process'
 import type { ProjectConfig } from '../../config/defaults.ts'
-import { gitRepoSlug } from '../../config/projects.ts'
 import { mapWithConcurrency } from '../../domain/integration.ts'
 import {
   isValidExternalIssueUrl,
@@ -141,10 +140,31 @@ function isGhUnauthenticatedError(stderr: string): boolean {
   )
 }
 
-function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
+function extractGithubRepoFromGitUrl(gitUrl: string): string | undefined {
+  const trimmed = gitUrl.trim()
+  if (!trimmed) return undefined
+  const sshMatch = /^[^@\s/:]+@([^:\s/]+):([^/\s]+(?:\/[^/\s]+)*)$/.exec(trimmed)
+  if (sshMatch) {
+    if (sshMatch[1].toLowerCase() !== 'github.com') return undefined
+    return normalizeGithubRepoSlug(sshMatch[2].replace(/\/+$/, '').replace(/\.git$/i, ''))
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.hostname.toLowerCase() !== 'github.com') return undefined
+    const slug = parsed.pathname
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+    return normalizeGithubRepoSlug(slug)
+  } catch {
+    return undefined
+  }
+}
+
+export function resolveProjectGithubRepo(project: ProjectConfig): string | undefined {
   if (project.githubRepo) return normalizeGithubRepoSlug(project.githubRepo)
-  if (project.kind === 'git' && project.gitUrl && /github\.com/i.test(project.gitUrl)) {
-    return normalizeGithubRepoSlug(gitRepoSlug(project.gitUrl))
+  if (project.kind === 'git' && project.gitUrl) {
+    return extractGithubRepoFromGitUrl(project.gitUrl)
   }
   return undefined
 }

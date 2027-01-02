@@ -71,7 +71,7 @@ class InlineRoleSessions implements RoleSessions {
     } else if (card.kind === 'worker_report') {
       const rep = this.engine.readReport(card.reportId)
       if (!('error' in rep)) {
-        this.engine.report(card.ticketId, card.role, {
+        await this.engine.report(card.ticketId, card.role, {
           status: rep.status as 'ready' | 'failed',
           summary: rep.summary,
         })
