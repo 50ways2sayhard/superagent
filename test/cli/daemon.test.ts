@@ -6,7 +6,9 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
@@ -650,6 +652,124 @@ test('daemon logs supports default tail, --tail, --json, missing file guidance, 
   assert.equal(symRes.code, 1)
   assert.match(symRes.err, /symlinked log file/i)
   assert.doesNotMatch(symRes.out, /do-not-read/)
+
+  // 6. Refuses non-regular files (e.g. a directory at hub.log).
+  const dirLogRoot = tempDir('sa-daemon-logs-dir-')
+  mkdirSync(join(dirLogRoot, 'hub.log'))
+  const dirLogRes = await sa(['daemon', 'logs', '--dir', dirLogRoot])
+  assert.equal(dirLogRes.code, 1)
+  assert.match(dirLogRes.err, /not a regular file/i)
+})
+
+test('daemon logs backward-seeks across >64KiB chunks and redacts secrets', async () => {
+  const dir = tempDir('sa-daemon-logs-large-')
+  const logFile = join(dir, 'hub.log')
+
+  // Build a >192 KiB log file with multi-byte UTF-8 characters so backward seek crosses multiple 64 KiB chunks.
+  const pad = '日志内容-'.repeat(40)
+  const totalLines = 600
+  const lines = Array.from({ length: totalLines }, (_, i) =>
+    i === totalLines - 2
+      ? `line-${i + 1} Authorization: Bearer supersecret_token_value_12345 sk-secretkey1234567890`
+      : i === totalLines - 1
+        ? `line-${i + 1} token=ghp_1234567890abcdef1234567890abcdef 中文末尾`
+        : `line-${i + 1} ${pad}`,
+  )
+  writeFileSync(logFile, `${lines.join('\n')}\n`, 'utf8')
+
+  const res = await sa(['daemon', 'logs', '--dir', dir, '--tail', '5', '--json'])
+  assert.equal(res.code, 0, res.err)
+  const body = JSON.parse(res.out) as {
+    exists: boolean
+    truncated: boolean
+    lines: string[]
+    content: string
+  }
+  assert.equal(body.exists, true)
+  assert.equal(body.truncated, true)
+  assert.equal(body.lines.length, 5)
+  assert.match(body.lines[0], /^line-596 /)
+  assert.match(body.lines[3], /^line-599 Authorization: Bearer \[REDACTED\] \[REDACTED_KEY\]$/)
+  assert.match(body.lines[4], /^line-600 token=\[REDACTED_GH_TOKEN\] 中文末尾$/)
+  assert.doesNotMatch(
+    body.content,
+    /supersecret_token_value_12345|sk-secretkey1234567890|ghp_1234567890/,
+  )
+  assert.ok(!body.content.includes('\uFFFD'), 'backward seek must not corrupt UTF-8 characters')
+
+  const plainRes = await sa(['daemon', 'logs', '--dir', dir, '--tail', '2'])
+  assert.equal(plainRes.code, 0, plainRes.err)
+  assert.doesNotMatch(
+    plainRes.out,
+    /supersecret_token_value_12345|sk-secretkey1234567890|ghp_1234567890/,
+  )
+  assert.match(plainRes.out, /\[REDACTED\]/)
+  assert.match(plainRes.out, /中文末尾/)
+})
+
+test('daemon logs --follow streams split UTF-8, handles inode rotation and truncation, redacts secrets, and exits 143 on SIGTERM', async (t) => {
+  const dir = tempDir('sa-daemon-logs-follow-rotate-')
+  const logFile = join(dir, 'hub.log')
+  writeFileSync(logFile, 'start-1\n', 'utf8')
+
+  const child = spawn(
+    process.execPath,
+    ['--no-warnings', CLI, 'daemon', 'logs', '--dir', dir, '--tail', '5', '--follow'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  t.after(() => {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // Ignore already exited.
+    }
+  })
+
+  let out = ''
+  let err = ''
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString('utf8')
+  })
+  child.stderr.on('data', (chunk: Buffer) => {
+    err += chunk.toString('utf8')
+  })
+
+  const waitForOutput = async (needle: string, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (out.includes(needle)) return
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.fail(`timed out waiting for "${needle}" in output:\n${out}\nstderr:\n${err}`)
+  }
+
+  await waitForOutput('start-1\n')
+
+  // 1. Split a multi-byte UTF-8 sequence across two separate appends to exercise StringDecoder('utf8').
+  const utf8Buf = Buffer.from('中文流测试 Bearer follow_secret_token_999\n', 'utf8')
+  appendFileSync(logFile, utf8Buf.subarray(0, 4))
+  await new Promise((r) => setTimeout(r, 150))
+  appendFileSync(logFile, utf8Buf.subarray(4))
+  await waitForOutput('中文流测试 Bearer [REDACTED]\n')
+  assert.ok(!out.includes('\uFFFD'), `unexpected UTF-8 replacement char in:\n${out}`)
+  assert.doesNotMatch(out, /follow_secret_token_999/)
+
+  // 2. Rotate hub.log via rename + recreate (new inode).
+  renameSync(logFile, join(dir, 'hub.log.1'))
+  writeFileSync(logFile, 'after-rotate-1-padding-for-truncate-check\n', 'utf8')
+  await waitForOutput('after-rotate-1-padding-for-truncate-check\n')
+
+  // 3. Copytruncate in place (same inode, smaller size).
+  truncateSync(logFile, 0)
+  appendFileSync(logFile, 'after-truncate-1\n', 'utf8')
+  await waitForOutput('after-truncate-1\n')
+
+  // 4. Terminate with SIGTERM and expect exit code 143.
+  const exitCode = await new Promise<number | null>((resolveExit) => {
+    child.once('exit', (code) => resolveExit(code))
+    child.kill('SIGTERM')
+  })
+  assert.equal(exitCode, 143, `stderr: ${err}`)
 })
 
 test('daemon logs --follow streams appended lines and exits 130 on SIGINT', async (t) => {

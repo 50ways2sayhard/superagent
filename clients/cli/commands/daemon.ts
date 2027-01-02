@@ -2,8 +2,9 @@
 import { execFileSync, spawn } from 'node:child_process'
 import {
   closeSync,
+  constants as fsConstants,
   existsSync,
-  lstatSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -15,10 +16,13 @@ import {
   watch,
   writeFileSync,
   type FSWatcher,
+  type Stats,
 } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { parse } from 'yaml'
 import { expandHome } from '../../../src/adapters/runner/runtime.ts'
+import { redactString } from '../../../src/protocol/redact.ts'
 import { UsageError } from '../client.ts'
 import { print } from '../format.ts'
 import type { Opts } from '../options.ts'
@@ -187,17 +191,19 @@ function writePidAtomic(pidFile: string, pid: number): void {
 }
 
 function readLogTail(logFile: string, fromByteOffset: number, maxLines = 20): string {
-  if (!existsSync(logFile)) return ''
   try {
-    const buf = readFileSync(logFile)
-    const slice =
-      fromByteOffset > 0 && fromByteOffset < buf.length ? buf.subarray(fromByteOffset) : buf
-    const lines = slice
-      .toString('utf8')
-      .split(/\r?\n/)
-      .map((l) => l.trimEnd())
-      .filter((l) => l.length > 0)
-    return lines.slice(-maxLines).join('\n')
+    const opened = openLogFileReadOnly(logFile)
+    if (!opened.exists) return ''
+    try {
+      const { lines } = readLogTailFromFd(opened.fd, opened.size, maxLines * 2, fromByteOffset)
+      return lines
+        .map((l) => l.trimEnd())
+        .filter((l) => l.length > 0)
+        .slice(-maxLines)
+        .join('\n')
+    } finally {
+      closeSync(opened.fd)
+    }
   } catch {
     return ''
   }
@@ -465,6 +471,7 @@ export async function startDaemon(
 }
 
 const DEFAULT_LOG_TAIL_LINES = 100
+const LOG_READ_CHUNK_BYTES = 64 * 1024
 
 function parseTailLines(raw: string | undefined, defaultLines = DEFAULT_LOG_TAIL_LINES): number {
   if (raw === undefined) return defaultLines
@@ -479,81 +486,219 @@ function parseTailLines(raw: string | undefined, defaultLines = DEFAULT_LOG_TAIL
   return n
 }
 
-function readLogTailLines(
-  raw: string,
+function errorCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+    ? err.code
+    : undefined
+}
+
+interface OpenLogFileHandle {
+  exists: true
+  fd: number
+  size: number
+  ino: number
+  dev: number
+}
+
+type OpenedLogFile = OpenLogFileHandle | { exists: false }
+
+function openLogFileReadOnly(logFile: string): OpenedLogFile {
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+  let fd: number
+  try {
+    fd = openSync(logFile, flags)
+  } catch (err) {
+    const code = errorCode(err)
+    if (code === 'ENOENT') return { exists: false }
+    if (code === 'ELOOP') {
+      throw new Error(`refusing to read symlinked log file ${logFile}`)
+    }
+    if (code === 'EISDIR') {
+      throw new Error(`log path ${logFile} is not a regular file`)
+    }
+    throw err
+  }
+  let st: Stats
+  try {
+    st = fstatSync(fd)
+  } catch (err) {
+    closeSync(fd)
+    throw err
+  }
+  if (!st.isFile()) {
+    closeSync(fd)
+    throw new Error(`log path ${logFile} is not a regular file`)
+  }
+  return { exists: true, fd, size: st.size, ino: st.ino, dev: st.dev }
+}
+
+function readExactAt(fd: number, buf: Buffer, offset: number, length: number): number {
+  let total = 0
+  while (total < length) {
+    const n = readSync(fd, buf, total, length - total, offset + total)
+    if (n <= 0) break
+    total += n
+  }
+  return total
+}
+
+function readLogTailFromFd(
+  fd: number,
+  fileSize: number,
   tailLines: number,
+  minOffset = 0,
 ): { lines: string[]; content: string; truncated: boolean } {
-  if (raw.length === 0) {
+  const startBound = minOffset > 0 && minOffset < fileSize ? minOffset : 0
+  if (fileSize <= startBound) {
     return { lines: [], content: '', truncated: false }
+  }
+
+  let pos = fileSize
+  let newlineCount = 0
+  let skippedTrailingNewline = false
+  let truncated = false
+  const chunks: Buffer[] = []
+
+  while (pos > startBound) {
+    const toRead = Math.min(LOG_READ_CHUNK_BYTES, pos - startBound)
+    const chunkStart = pos - toRead
+    const buf = Buffer.allocUnsafe(toRead)
+    const n = readExactAt(fd, buf, chunkStart, toRead)
+    if (n <= 0) break
+    const slice = n < toRead ? buf.subarray(0, n) : buf
+
+    let cutIndex = -1
+    let i = slice.length - 1
+    if (!skippedTrailingNewline) {
+      skippedTrailingNewline = true
+      if (slice[i] === 0x0a) {
+        i--
+      }
+    }
+    for (; i >= 0; i--) {
+      if (slice[i] === 0x0a) {
+        newlineCount++
+        if (newlineCount === tailLines) {
+          cutIndex = i + 1
+          truncated = true
+          break
+        }
+      }
+    }
+
+    if (cutIndex !== -1) {
+      if (cutIndex < slice.length) {
+        chunks.push(slice.subarray(cutIndex))
+      }
+      break
+    }
+    chunks.push(slice)
+    pos = chunkStart
+  }
+
+  chunks.reverse()
+  const raw = Buffer.concat(chunks).toString('utf8')
+  if (raw.length === 0) {
+    return { lines: [], content: '', truncated }
   }
   const normalized = raw.endsWith('\r\n')
     ? raw.slice(0, -2)
     : raw.endsWith('\n')
       ? raw.slice(0, -1)
       : raw
-  const allLines = normalized.split(/\r?\n/)
-  const truncated = allLines.length > tailLines
-  const lines = truncated ? allLines.slice(-tailLines) : allLines
+  const lines = normalized.split(/\r?\n/).map((line) => redactString(line, 0))
   const content = lines.length > 0 ? `${lines.join('\n')}\n` : ''
   return { lines, content, truncated }
 }
 
-function isEnoent(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: unknown }).code === 'ENOENT'
-  )
-}
-
-function inspectLogFile(logFile: string): { exists: true; size: number } | { exists: false } {
-  try {
-    const st = lstatSync(logFile)
-    if (st.isSymbolicLink()) {
-      throw new Error(`refusing to read symlinked log file ${logFile}`)
-    }
-    if (!st.isFile()) {
-      throw new Error(`log path ${logFile} is not a regular file`)
-    }
-    return { exists: true, size: st.size }
-  } catch (err) {
-    if (isEnoent(err)) return { exists: false }
-    throw err
-  }
-}
-
-async function followLogFile(logFile: string, initialOffset: number): Promise<number> {
-  let offset = initialOffset
+async function followLogFile(logFile: string, initial: OpenLogFileHandle): Promise<number> {
+  let fd: number | null = initial.fd
+  let offset = initial.size
+  let currentIno = initial.ino
+  let currentDev = initial.dev
+  let decoder = new StringDecoder('utf8')
+  let pendingLine = ''
   let reading = false
+  let closed = false
+  const readBuf = Buffer.allocUnsafe(LOG_READ_CHUNK_BYTES)
+
+  const emitChunk = (chunk: string) => {
+    if (!chunk) return
+    pendingLine += chunk
+    let nl = pendingLine.indexOf('\n')
+    while (nl !== -1) {
+      const line = pendingLine.slice(0, nl)
+      pendingLine = pendingLine.slice(nl + 1)
+      const trimmedCr = line.endsWith('\r') ? line.slice(0, -1) : line
+      process.stdout.write(`${redactString(trimmedCr, 0)}\n`)
+      nl = pendingLine.indexOf('\n')
+    }
+    if (pendingLine.length > LOG_READ_CHUNK_BYTES) {
+      process.stdout.write(redactString(pendingLine, 0))
+      pendingLine = ''
+    }
+  }
+
+  const flushDecoder = () => {
+    const tail = decoder.end()
+    if (tail) pendingLine += tail
+    if (pendingLine.length > 0) {
+      process.stdout.write(redactString(pendingLine, 0))
+      pendingLine = ''
+    }
+    decoder = new StringDecoder('utf8')
+  }
+
+  const drainFd = (activeFd: number) => {
+    const st = fstatSync(activeFd)
+    if (st.size < offset) {
+      flushDecoder()
+      offset = 0
+    }
+    while (offset < st.size) {
+      const toRead = Math.min(LOG_READ_CHUNK_BYTES, st.size - offset)
+      const n = readSync(activeFd, readBuf, 0, toRead, offset)
+      if (n <= 0) break
+      offset += n
+      emitChunk(decoder.write(readBuf.subarray(0, n)))
+    }
+  }
 
   const drain = () => {
-    if (reading) return
+    if (reading || closed) return
     reading = true
     try {
-      const info = inspectLogFile(logFile)
-      if (!info.exists) return
-      if (info.size < offset) offset = 0
-      if (info.size === offset) return
-      const bytesToRead = info.size - offset
-      const fd = openSync(logFile, 'r')
-      try {
-        const buf = Buffer.allocUnsafe(bytesToRead)
-        let total = 0
-        while (total < bytesToRead) {
-          const n = readSync(fd, buf, total, bytesToRead - total, offset + total)
-          if (n <= 0) break
-          total += n
+      if (fd !== null) {
+        drainFd(fd)
+      }
+      const reopened = openLogFileReadOnly(logFile)
+      if (!reopened.exists) return
+      if (fd === null || reopened.ino !== currentIno || reopened.dev !== currentDev) {
+        if (fd !== null) {
+          try {
+            drainFd(fd)
+          } catch {
+            // Ignore errors draining the rotated-away file descriptor.
+          }
+          flushDecoder()
+          try {
+            closeSync(fd)
+          } catch {
+            // Ignore close errors.
+          }
         }
-        if (total > 0) {
-          offset += total
-          process.stdout.write(buf.subarray(0, total).toString('utf8'))
-        }
-      } finally {
-        closeSync(fd)
+        fd = reopened.fd
+        currentIno = reopened.ino
+        currentDev = reopened.dev
+        offset = 0
+        decoder = new StringDecoder('utf8')
+        pendingLine = ''
+        drainFd(fd)
+      } else {
+        closeSync(reopened.fd)
       }
     } catch {
-      // Ignore transient read errors while following.
+      // Ignore transient read errors or refused symlink swaps while following.
     } finally {
       reading = false
     }
@@ -561,9 +706,8 @@ async function followLogFile(logFile: string, initialOffset: number): Promise<nu
 
   return new Promise<number>((resolveExit) => {
     let watcher: FSWatcher | undefined
-    let closed = false
 
-    const cleanup = () => {
+    const cleanup = (exitCode: number) => {
       if (closed) return
       closed = true
       clearInterval(timer)
@@ -574,20 +718,33 @@ async function followLogFile(logFile: string, initialOffset: number): Promise<nu
           // Ignore watcher close errors.
         }
       }
-      process.off('SIGINT', onSignal)
-      process.off('SIGTERM', onSignal)
-      resolveExit(130)
+      flushDecoder()
+      if (fd !== null) {
+        try {
+          closeSync(fd)
+        } catch {
+          // Ignore close errors.
+        }
+        fd = null
+      }
+      process.off('SIGINT', onSigInt)
+      process.off('SIGTERM', onSigTerm)
+      resolveExit(exitCode)
     }
 
-    const onSignal = () => {
-      cleanup()
-    }
+    const onSigInt = () => cleanup(130)
+    const onSigTerm = () => cleanup(143)
 
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
+    process.once('SIGINT', onSigInt)
+    process.once('SIGTERM', onSigTerm)
 
+    const logBaseName = basename(logFile)
     try {
-      watcher = watch(logFile, () => drain())
+      watcher = watch(dirname(logFile), (_event, filename) => {
+        if (filename === null || filename === logBaseName) {
+          drain()
+        }
+      })
       watcher.on('error', () => {
         // Fallback polling interval continues draining updates.
       })
@@ -617,8 +774,8 @@ export async function daemon(o: Opts, rest: string[]): Promise<number> {
     }
     const tailLines = parseTailLines(o.tail, DEFAULT_LOG_TAIL_LINES)
     const resolvedLogFile = join(resolvedDir, 'hub.log')
-    const info = inspectLogFile(resolvedLogFile)
-    if (!info.exists) {
+    const opened = openLogFileReadOnly(resolvedLogFile)
+    if (!opened.exists) {
       if (o.json) {
         print({
           logFile: resolvedLogFile,
@@ -636,25 +793,32 @@ export async function daemon(o: Opts, rest: string[]): Promise<number> {
       return 1
     }
 
-    const rawBuf = readFileSync(resolvedLogFile)
-    const { lines, content, truncated } = readLogTailLines(rawBuf.toString('utf8'), tailLines)
-    if (o.json) {
-      print({
-        logFile: resolvedLogFile,
-        exists: true,
-        lines,
-        content,
-        truncated,
-      })
+    let transferredToFollow = false
+    try {
+      const { lines, content, truncated } = readLogTailFromFd(opened.fd, opened.size, tailLines)
+      if (o.json) {
+        print({
+          logFile: resolvedLogFile,
+          exists: true,
+          lines,
+          content,
+          truncated,
+        })
+        return 0
+      }
+      if (content.length > 0) {
+        process.stdout.write(content)
+      }
+      if (o.follow) {
+        transferredToFollow = true
+        return await followLogFile(resolvedLogFile, opened)
+      }
       return 0
+    } finally {
+      if (!transferredToFollow) {
+        closeSync(opened.fd)
+      }
     }
-    if (content.length > 0) {
-      process.stdout.write(content)
-    }
-    if (o.follow) {
-      return followLogFile(resolvedLogFile, rawBuf.length)
-    }
-    return 0
   }
 
   if (sub === 'status') {

@@ -1615,7 +1615,6 @@ void main() {
       expect(lines.first, contains(topExpected.trim()));
       expect(lines.last, contains(nextExpected.trim()));
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
