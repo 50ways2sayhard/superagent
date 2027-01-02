@@ -5672,6 +5672,7 @@ diff --git a/src/api/routes/workspace.ts b/src/api/routes/workspace.ts
           ),
         );
         await tester.pump();
+        await tester.runAsync(() => cubit.close());
       },
     );
 
@@ -5766,6 +5767,7 @@ diff --git a/src/api/routes/workspace.ts b/src/api/routes/workspace.ts
         await tester.pump();
         expect(fakeRepo.prStatusCallCount, 2);
         expect(reviewThreadCalls, 2);
+        await tester.runAsync(() => cubit.close());
       },
     );
 
