@@ -376,6 +376,7 @@ export function clientWs(d: ClientApiDeps) {
     let unsubPreviewLogs: (() => void) | undefined
     let closed = false
     let previewSubEpoch = 0
+    let previewSubToken: string | undefined
     upgradeWs(
       req,
       socket,
@@ -400,7 +401,10 @@ export function clientWs(d: ClientApiDeps) {
               error: 'preview_log_stream_unavailable',
             })
           }
+          const rawToken = typeof msg?.body?.token === 'string' ? msg.body.token.trim() : ''
+          const subToken = rawToken.length > 0 ? rawToken : undefined
           const epoch = ++previewSubEpoch
+          previewSubToken = subToken
           const resolved = await resolvePreviewWorkspaceRoot(d, user, msg?.body ?? {})
           if (closed || epoch !== previewSubEpoch) {
             if (!closed) {
@@ -416,6 +420,7 @@ export function clientWs(d: ClientApiDeps) {
             return
           }
           if (!resolved.ok) {
+            previewSubToken = undefined
             return peer.send({ id, ok: false, status: resolved.status, error: resolved.error })
           }
           unsubPreviewLogs?.()
@@ -434,7 +439,13 @@ export function clientWs(d: ClientApiDeps) {
           })
         }
         if (op === 'preview/logs/unsubscribe') {
+          const rawToken = typeof msg?.body?.token === 'string' ? msg.body.token.trim() : ''
+          const reqToken = rawToken.length > 0 ? rawToken : undefined
+          if (reqToken !== undefined && reqToken !== previewSubToken) {
+            return peer.send({ id, ok: true, data: { unsubscribed: false } })
+          }
           previewSubEpoch++
+          previewSubToken = undefined
           unsubPreviewLogs?.()
           unsubPreviewLogs = undefined
           return peer.send({ id, ok: true, data: { unsubscribed: true } })
@@ -469,6 +480,7 @@ export function clientWs(d: ClientApiDeps) {
       () => {
         closed = true
         previewSubEpoch++
+        previewSubToken = undefined
         unsub?.()
         unsubUi?.()
         unsubPreviewLogs?.()

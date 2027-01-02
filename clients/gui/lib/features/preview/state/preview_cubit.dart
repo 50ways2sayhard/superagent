@@ -253,6 +253,10 @@ class PreviewCubit extends Cubit<PreviewState> {
   static const String actionVerify = 'verify';
   static String serverActionKey(String server) => 'server:$server';
 
+  static int _nextSubscriptionTokenSeq = 0;
+  static String _allocateSubscriptionToken() =>
+      'preview-sub-${++_nextSubscriptionTokenSeq}';
+
   final ConnectionSessionPort _connection;
   final Duration logPollFallbackInterval;
   late final HubSyncCoordinator _sync;
@@ -266,6 +270,7 @@ class PreviewCubit extends Cubit<PreviewState> {
   bool _wasWsConnected = false;
   bool _wsLogSubscribed = false;
   bool _wsSubscribeDesired = false;
+  String? _wsSubscriptionToken;
   bool _tabActive;
   bool _manualLoopbackPreferred = false;
 
@@ -385,6 +390,7 @@ class PreviewCubit extends Cubit<PreviewState> {
     if (!session.isConnected) return;
     if (prevWs && !session.isWebSocketConnected) {
       _wsLogSubscribed = false;
+      _wsSubscriptionToken = null;
     }
     if (!_tabActive || !state.logsOpen) return;
     if (!prevWs && session.isWebSocketConnected) {
@@ -1104,7 +1110,9 @@ class PreviewCubit extends Cubit<PreviewState> {
 
     if (session.isWebSocketConnected && logStream != null) {
       if (!_wsLogSubscribed || forceResubscribe) {
+        final subToken = _allocateSubscriptionToken();
         _wsSubscribeDesired = true;
+        _wsSubscriptionToken = subToken;
         final prevCancel = _previewLogsSub?.cancel();
         _previewLogsSub = null;
         await prevCancel;
@@ -1115,6 +1123,7 @@ class PreviewCubit extends Cubit<PreviewState> {
           subscribed = await repo.subscribeLogs(
             project: state.projectName,
             path: state.rootPath,
+            token: subToken,
           );
         } catch (_) {
           subscribed = false;
@@ -1122,7 +1131,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         if (isClosed || epoch != _logTransportEpoch) {
           if (subscribed &&
               (isClosed || (!_wsLogSubscribed && !_wsSubscribeDesired))) {
-            unawaited(repo.unsubscribeLogs());
+            unawaited(repo.unsubscribeLogs(token: subToken));
           }
           return;
         }
@@ -1139,6 +1148,7 @@ class PreviewCubit extends Cubit<PreviewState> {
         }
         // Fallback when older Hub does not support WS log streaming.
         _wsSubscribeDesired = false;
+        _wsSubscriptionToken = null;
         final fallbackCancel = _previewLogsSub?.cancel();
         _previewLogsSub = null;
         await fallbackCancel;
@@ -1188,11 +1198,13 @@ class PreviewCubit extends Cubit<PreviewState> {
     _pendingStreamLogs.clear();
     _wsSubscribeDesired = false;
     final wasSubscribed = _wsLogSubscribed;
+    final activeToken = _wsSubscriptionToken;
     _wsLogSubscribed = false;
+    _wsSubscriptionToken = null;
     if (wasSubscribed && notifyServer) {
       final repo = _repo;
       if (repo != null) {
-        unawaited(repo.unsubscribeLogs());
+        unawaited(repo.unsubscribeLogs(token: activeToken));
       }
     }
     final cancelFuture = _previewLogsSub?.cancel();

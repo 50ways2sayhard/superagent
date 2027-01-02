@@ -962,5 +962,96 @@ void main() {
       expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
       expect(cubit.state.logs.map((e) => e.seq), [1]);
     });
+
+    test('stale unsubscribe from Tab A uses its own token and does not cancel Tab B active stream', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/a',
+          configPath: '/repo/a/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      final tabASubCompleter = Completer<bool>();
+      transport.onPreviewSubscribeLogs = ({String? project, String? path}) {
+        if (project == 'app-a') {
+          return tabASubCompleter.future;
+        }
+        return Future<bool>.value(true);
+      };
+
+      final cubitA = PreviewCubit(
+        connection: conn,
+        projectName: 'app-a',
+        rootPath: '/repo/a',
+        isActive: true,
+      );
+      addTearDown(cubitA.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/b',
+        configPath: '/repo/b/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: true,
+      );
+      final cubitB = PreviewCubit(
+        connection: conn,
+        projectName: 'app-b',
+        rootPath: '/repo/b',
+        isActive: false,
+      );
+      addTearDown(cubitB.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Tab A opens logs -> subscribeLogs('/repo/a') is in flight with tokenA.
+      cubitA.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(transport.previewSubscribeTokens, hasLength(1));
+      final tokenA = transport.previewSubscribeTokens.single;
+      expect(tokenA, isNotNull);
+
+      // Before Tab A's subscribe resolves, switch to Tab B and open Tab B's logs.
+      cubitA.setTabActive(false);
+      cubitB.setTabActive(true);
+      cubitB.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(transport.previewSubscribeTokens, hasLength(2));
+      final tokenB = transport.previewSubscribeTokens[1];
+      expect(tokenB, isNotNull);
+      expect(tokenB, isNot(tokenA));
+      expect(cubitB.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(transport.activePreviewLogSubToken, tokenB);
+
+      // Now Tab A's stale subscribeLogs resolves true -> Tab A sends unsubscribe(token: tokenA).
+      tabASubCompleter.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(cubitA.state.logTransportMode, PreviewLogTransportMode.idle);
+      expect(transport.previewUnsubscribeTokens, contains(tokenA));
+      // Tab B's active subscription token must remain intact.
+      expect(transport.activePreviewLogSubToken, tokenB);
+      expect(cubitB.state.logTransportMode, PreviewLogTransportMode.streaming);
+
+      // Live log pushed for /repo/b is still received by Tab B.
+      transport.emitPreviewLog(
+        '/repo/b',
+        const PreviewLogEntryView(
+          seq: 10,
+          server: 'web-b',
+          stream: 'stdout',
+          line: 'tab B still streaming',
+          at: 1700000000010,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        cubitB.state.logs.map((e) => e.line),
+        contains('tab B still streaming'),
+      );
+    });
   });
 }

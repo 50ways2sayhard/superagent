@@ -926,6 +926,193 @@ test('WebSocket preview/logs/subscribe does not leak subscribers on disconnect o
   }
 })
 
+test('WebSocket preview/logs/unsubscribe with stale token does not cancel a newer subscription', async () => {
+  const dirA = mkdtempSync(join(tmpdir(), 'sa-preview-ws-tok-a-'))
+  const dirB = mkdtempSync(join(tmpdir(), 'sa-preview-ws-tok-b-'))
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor()
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    executor: stubExecutor,
+    mainSession: new ExplicitAcceptSession(),
+    projects: [
+      { id: 'proj-a', name: 'proj-a', kind: 'local', path: dirA },
+      { id: 'proj-b', name: 'proj-b', kind: 'local', path: dirB },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer((req, res) => {
+    void api.clientApi(req, res)
+  })
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/api/v1/ws')) {
+      api.clientWs(req, socket, head)
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const wsPort = typeof addr === 'object' && addr ? addr.port : 0
+
+  let ws: WebSocket | undefined
+  try {
+    ws = await new Promise<WebSocket>((resolveWs, rejectWs) => {
+      const sock = new WebSocket(
+        `ws://127.0.0.1:${wsPort}/api/v1/ws?token=${encodeURIComponent(adminToken)}`,
+      )
+      sock.addEventListener('open', () => resolveWs(sock), { once: true })
+      sock.addEventListener('error', (err) => rejectWs(err), { once: true })
+    })
+
+    const messages: Array<{
+      id?: string
+      ok?: boolean
+      event?: string
+      workspaceRoot?: string
+      data?: Record<string, unknown>
+      entry?: { line: string }
+    }> = []
+    ws.addEventListener('message', (ev) => {
+      messages.push(JSON.parse(String(ev.data)))
+    })
+
+    const waitReply = (id: string) =>
+      new Promise<{
+        id?: string
+        ok?: boolean
+        data?: Record<string, unknown>
+      }>((resolve) => {
+        const deadline = Date.now() + 2000
+        const check = () => {
+          const found = messages.find((m) => m.id === id)
+          if (found || Date.now() > deadline) return resolve(found ?? {})
+          setTimeout(check, 10)
+        }
+        check()
+      })
+
+    // Tab A subscribes with tok-a, then Tab B subscribes with tok-b.
+    ws.send(
+      JSON.stringify({
+        id: 'sub-a',
+        op: 'preview/logs/subscribe',
+        body: { project: 'proj-a', token: 'tok-a' },
+      }),
+    )
+    const subAReply = await waitReply('sub-a')
+    assert.equal(subAReply.ok, true)
+    assert.equal(subAReply.data?.subscribed, true)
+
+    ws.send(
+      JSON.stringify({
+        id: 'sub-b',
+        op: 'preview/logs/subscribe',
+        body: { project: 'proj-b', token: 'tok-b' },
+      }),
+    )
+    const subBReply = await waitReply('sub-b')
+    assert.equal(subBReply.ok, true)
+    assert.equal(subBReply.data?.subscribed, true)
+
+    // Stale unsubscribe from Tab A (tok-a) must NOT cancel Tab B's active subscription.
+    ws.send(
+      JSON.stringify({
+        id: 'unsub-stale-a',
+        op: 'preview/logs/unsubscribe',
+        body: { token: 'tok-a' },
+      }),
+    )
+    const staleReply = await waitReply('unsub-stale-a')
+    assert.equal(staleReply.ok, true)
+    assert.equal(staleReply.data?.unsubscribed, false)
+
+    // Start a server in proj-b and confirm live preview.log events still arrive.
+    const freePort = await new Promise<number>((resolvePort, rejectPort) => {
+      const probe = createServer()
+      probe.listen(0, '127.0.0.1', () => {
+        const a = probe.address()
+        const p = typeof a === 'object' && a ? a.port : 0
+        probe.close((err) => (err ? rejectPort(err) : resolvePort(p)))
+      })
+    })
+    await supervisor.saveConfig(dirB, {
+      version: 1,
+      autoVerify: true,
+      servers: [
+        {
+          name: 'web-b',
+          framework: 'node',
+          command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`const http=require('http');const s=http.createServer((q,r)=>{r.end('ok')});s.listen(${freePort},'127.0.0.1',()=>{console.log('tab-b-still-alive');});`)}`,
+          cwd: '.',
+          port: freePort,
+          url: `http://127.0.0.1:${freePort}`,
+          readyPath: '/',
+          readyTimeoutMs: 5000,
+        },
+      ],
+    })
+    await supervisor.startServer(dirB, 'web-b', { approve: true })
+
+    await new Promise<void>((resolveLog) => {
+      const deadline = Date.now() + 2000
+      const check = () => {
+        if (
+          messages.some(
+            (m) => m.event === 'preview.log' && m.entry?.line.includes('tab-b-still-alive'),
+          ) ||
+          Date.now() > deadline
+        ) {
+          return resolveLog()
+        }
+        setTimeout(check, 20)
+      }
+      check()
+    })
+    assert.ok(
+      messages.some(
+        (m) => m.event === 'preview.log' && m.entry?.line.includes('tab-b-still-alive'),
+      ),
+    )
+
+    // Matching unsubscribe with tok-b DOES unsubscribe and stops further pushes.
+    ws.send(
+      JSON.stringify({
+        id: 'unsub-b',
+        op: 'preview/logs/unsubscribe',
+        body: { token: 'tok-b' },
+      }),
+    )
+    const unsubBReply = await waitReply('unsub-b')
+    assert.equal(unsubBReply.ok, true)
+    assert.equal(unsubBReply.data?.unsubscribed, true)
+
+    const logCountBeforeStop = messages.filter((m) => m.event === 'preview.log').length
+    await supervisor.stopServer(dirB, 'web-b')
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(messages.filter((m) => m.event === 'preview.log').length, logCountBeforeStop)
+  } finally {
+    ws?.close()
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dirA, { recursive: true, force: true })
+    rmSync(dirB, { recursive: true, force: true })
+  }
+})
+
 test('DevServerSupervisor caches launch config & detection, deduplicates in-flight scans, and invalidates on write/detect', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-preview-cache-'))
   let clock = 10_000
