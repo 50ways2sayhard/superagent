@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -83,10 +85,10 @@ test('isLoopbackUrl and isAllowedConfiguredPreviewUrl enforce strict loopback or
   assert.equal(isAllowedConfiguredPreviewUrl('http://example.com:3000/', servers), false)
 })
 
-test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', () => {
+test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and duplicate names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-launch-val-'))
   try {
-    const ok = validateLaunchConfig(
+    const ok = await validateLaunchConfig(
       {
         version: 1,
         autoVerify: true,
@@ -105,7 +107,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(ok.ok, true)
 
-    const badUrl = validateLaunchConfig(
+    const badUrl = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -116,7 +118,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badUrl.ok, false)
 
-    const badCwd = validateLaunchConfig(
+    const badCwd = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -133,7 +135,7 @@ test('validateLaunchConfig rejects non-loopback URLs, path traversal cwd, and du
     )
     assert.equal(badCwd.ok, false)
 
-    const dupName = validateLaunchConfig(
+    const dupName = await validateLaunchConfig(
       {
         version: 1,
         servers: [
@@ -1179,5 +1181,210 @@ test('preview subsystem uses zero synchronous node:fs imports or calls during ge
   } finally {
     await supervisor.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('launch config helpers and preview API enforce realpath confinement and reject symlinks', async () => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'sa-launch-symlink-'))
+  const wsA = join(baseDir, 'ws-a')
+  const wsB = join(baseDir, 'ws-b')
+  const wsC = join(baseDir, 'ws-c')
+  const outsideDir = join(baseDir, 'outside')
+  const canaryPath = join(outsideDir, 'canary.json')
+  const canaryOriginal = '{"canary":"original"}\n'
+
+  mkdirSync(join(wsA, '.superagent'), { recursive: true })
+  mkdirSync(wsB, { recursive: true })
+  mkdirSync(wsC, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(canaryPath, canaryOriginal, 'utf8')
+
+  // Path A: symlinked .superagent/launch.json -> outside canary file
+  symlinkSync(canaryPath, join(wsA, '.superagent', 'launch.json'))
+
+  // Path A2: symlinked .superagent directory -> outsideDir
+  symlinkSync(outsideDir, join(wsC, '.superagent'))
+
+  // Path B: symlinked subdirectory -> outsideDir, plus valid subdir, internal symlink, and broken symlink
+  mkdirSync(join(wsB, 'apps', 'web'), { recursive: true })
+  symlinkSync(outsideDir, join(wsB, 'escape-cwd'))
+  symlinkSync(join(wsB, 'apps', 'web'), join(wsB, 'internal-link'))
+  symlinkSync(join(outsideDir, 'missing-target'), join(wsB, 'broken-link'))
+
+  const makeCfg = (cwd: string, command = 'npm run dev', port = 5173) => ({
+    version: 1 as const,
+    autoVerify: true,
+    servers: [
+      {
+        name: 'web',
+        framework: 'node' as const,
+        command,
+        cwd,
+        port,
+        url: `http://127.0.0.1:${port}`,
+      },
+    ],
+  })
+
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor({ stopGraceMs: 500 })
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    mainSession: new ExplicitAcceptSession(),
+    executor: stubExecutor,
+    projects: [
+      { id: 'ws-a', name: 'ws-a', kind: 'local', path: wsA },
+      { id: 'ws-b', name: 'ws-b', kind: 'local', path: wsB },
+      { id: 'ws-c', name: 'ws-c', kind: 'local', path: wsC },
+    ],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const { clientApi } = createClientApi(hub.apiDeps)
+  const server = createServer(clientApi)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const baseUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${baseUrl}/api/v1/${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+  }
+
+  try {
+    // 1. Direct helper checks: validateLaunchConfig rejects escaping & broken symlinks, allows real & internal
+    const escapeVal = await validateLaunchConfig(makeCfg('escape-cwd'), wsB)
+    assert.equal(escapeVal.ok, false)
+
+    const nestedEscapeVal = await validateLaunchConfig(makeCfg('escape-cwd/sub/not-created'), wsB)
+    assert.equal(nestedEscapeVal.ok, false)
+
+    const brokenVal = await validateLaunchConfig(makeCfg('broken-link'), wsB)
+    assert.equal(brokenVal.ok, false)
+
+    const validSubdir = await validateLaunchConfig(makeCfg('apps/web'), wsB)
+    assert.equal(validSubdir.ok, true)
+
+    const validFutureSubdir = await validateLaunchConfig(makeCfg('apps/future-service'), wsB)
+    assert.equal(validFutureSubdir.ok, true)
+
+    const validInternalLink = await validateLaunchConfig(makeCfg('internal-link'), wsB)
+    assert.equal(validInternalLink.ok, true)
+
+    // 2. Direct helper checks: readLaunchConfig & writeLaunchConfig reject symlinked launch.json and .superagent
+    const readSymlinkFile = await readLaunchConfig(wsA)
+    assert.equal(readSymlinkFile.exists, true)
+    assert.ok('error' in readSymlinkFile && readSymlinkFile.error.includes('symbolic link'))
+
+    const writeSymlinkFile = await writeLaunchConfig(wsA, makeCfg('.'))
+    assert.equal(writeSymlinkFile.ok, false)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    const readSymlinkDir = await readLaunchConfig(wsC)
+    assert.equal(readSymlinkDir.exists, true)
+    assert.ok('error' in readSymlinkDir && readSymlinkDir.error.includes('symbolic link'))
+
+    const writeSymlinkDir = await writeLaunchConfig(wsC, makeCfg('.'))
+    assert.equal(writeSymlinkDir.ok, false)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 3. HTTP API Path A: symlinked .superagent/launch.json -> canary untouched, HTTP 400
+    const apiSaveSymlinkFile = await post('preview/save-config', {
+      project: 'ws-a',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkFile.status, 400)
+    assert.equal(readFileSync(canaryPath, 'utf8'), canaryOriginal)
+
+    // 4. HTTP API Path A2: symlinked .superagent dir -> HTTP 400, nothing written outside
+    const apiSaveSymlinkDir = await post('preview/save-config', {
+      project: 'ws-c',
+      confirmed: true,
+      config: makeCfg('.'),
+    })
+    assert.equal(apiSaveSymlinkDir.status, 400)
+    assert.equal(existsSync(join(outsideDir, 'launch.json')), false)
+
+    // 5. HTTP API Path B: symlinked cwd -> save-config rejected with HTTP 400
+    const apiSaveEscapeCwd = await post('preview/save-config', {
+      project: 'ws-b',
+      confirmed: true,
+      config: makeCfg('escape-cwd'),
+    })
+    assert.equal(apiSaveEscapeCwd.status, 400)
+
+    // 6. HTTP API Path B (untrusted repo with launch.json already on disk): start rejected with HTTP 400 and no process spawned
+    const markerFile = join(outsideDir, 'pwned.txt')
+    const port = await getFreePort()
+    mkdirSync(join(wsB, '.superagent'), { recursive: true })
+    writeFileSync(
+      join(wsB, '.superagent', 'launch.json'),
+      JSON.stringify(
+        makeCfg(
+          'escape-cwd',
+          `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+          port,
+        ),
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const apiStartEscapeCwd = await post('preview/start', {
+      project: 'ws-b',
+      server: 'web',
+      confirmed: true,
+    })
+    assert.equal(apiStartEscapeCwd.status, 400)
+    assert.equal(existsSync(markerFile), false)
+
+    // 7. TOCTOU protection in DevServerSupervisor.startServer: swap valid subdir for symlink after config is cached
+    const toctouDir = join(wsB, 'toctou-sub')
+    mkdirSync(toctouDir, { recursive: true })
+    const savedValid = await writeLaunchConfig(
+      wsB,
+      makeCfg(
+        'toctou-sub',
+        `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(markerFile)}, process.cwd())`)}`,
+        port,
+      ),
+    )
+    assert.equal(savedValid.ok, true)
+    // Populate configCache while toctou-sub is a real directory
+    const cachedSnap = await supervisor.getSnapshot(wsB)
+    assert.equal(cachedSnap.servers.length, 1)
+    // Swap toctou-sub with a symlink pointing outside workspaceRoot
+    rmSync(toctouDir, { recursive: true, force: true })
+    symlinkSync(outsideDir, toctouDir)
+    const toctouStart = await supervisor.startServer(wsB, 'web', { approve: true })
+    assert.equal(toctouStart.ok, false)
+    if (!toctouStart.ok) {
+      assert.equal(toctouStart.status, 400)
+      assert.equal(toctouStart.code, 'INVALID_CWD')
+    }
+    assert.equal(existsSync(markerFile), false)
+  } finally {
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(baseDir, { recursive: true, force: true })
   }
 })

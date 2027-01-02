@@ -108,9 +108,18 @@ const ALLOWED_INSTALL_SCRIPT_PACKAGES = new Set<string>([
   'node_modules/node-pty',
   'node_modules/protobufjs',
 ])
-const NPM_CI_COMMAND_RE = /(?:^|\s)npm(?:\s+[^\s]+)*\s+ci(?:\s|$)/
+const ENV_ASSIGNMENT_RE = '[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\'[^\']*\'|\\S+)'
+const NPM_VALUE_OPTION_NAMES =
+  'prefix|cache|loglevel|registry|userconfig|globalconfig|workspace|color|cwd'
+const NPM_VALUE_OPTION_RE = `(?:--(?:${NPM_VALUE_OPTION_NAMES})|-[Cw])\\s+(?:"[^"]*"|'[^']*'|[^\\s-]+)`
+const NPM_FLAG_OPTION_RE = `(?:--(?!(?:${NPM_VALUE_OPTION_NAMES})(?:\\s|$))[A-Za-z0-9][A-Za-z0-9-]*(?:=(?:"[^"]*"|'[^']*'|\\S+))?|-(?![Cw](?:\\s|$))[A-Za-z])`
+const NPM_CI_COMMAND_RE = new RegExp(
+  `^(?:${ENV_ASSIGNMENT_RE}\\s+)*(?:env\\s+(?:${ENV_ASSIGNMENT_RE}\\s+)*)?npm(?:\\s+(?:${NPM_VALUE_OPTION_RE}|${NPM_FLAG_OPTION_RE}))*\\s+(?:ci|clean-install)(?:\\s|$)`,
+)
 const IGNORE_SCRIPTS_FLAG_RE = /(?:^|\s)--ignore-scripts(?:=true)?(?:\s|$)/
 const IGNORE_SCRIPTS_FALSE_RE = /(?:^|\s)--ignore-scripts=false(?:\s|$)/
+const MACOS_NODE_PTY_HINT =
+  'On macOS, any `--ignore-scripts` install skips root `postinstall` and must also run `node scripts/fix-node-pty.mjs` so `node-pty` `darwin-*/spawn-helper` has execute permissions (see docs/postmortems/2026-12-30-node-pty-spawn-helper-mode.md).'
 
 function validateFvmrc(fvmrcContent: string): string {
   let parsed: unknown
@@ -519,7 +528,7 @@ function validatePackageLockInstallScripts(
   assert.deepEqual(
     unreviewed,
     [],
-    `package-lock.json contains unreviewed package(s) with hasInstallScript: true: ${unreviewed.join(', ')}. Review their lifecycle scripts (CI blocks them via \`npm ci --ignore-scripts\`) and either remove the dependency or add the reviewed path to ALLOWED_INSTALL_SCRIPT_PACKAGES in test/lockfile.test.ts.`,
+    `package-lock.json contains unreviewed package(s) with hasInstallScript: true: ${unreviewed.join(', ')}. Review their lifecycle scripts (CI blocks them via \`npm ci --ignore-scripts\`; ${MACOS_NODE_PTY_HINT}) and either remove the dependency or add the reviewed path to ALLOWED_INSTALL_SCRIPT_PACKAGES in test/lockfile.test.ts.`,
   )
 
   return found.sort()
@@ -551,7 +560,7 @@ function assertRunScriptNpmCiIgnoreScripts(sourceLabel: string, runScript: strin
     count += 1
     assert.ok(
       IGNORE_SCRIPTS_FLAG_RE.test(command) && !IGNORE_SCRIPTS_FALSE_RE.test(command),
-      `${sourceLabel} runs \`${command}\` without \`--ignore-scripts\`. Use \`npm ci --ignore-scripts\` to prevent third-party lifecycle scripts from executing on CI/release runners.`,
+      `${sourceLabel} runs \`${command}\` without \`--ignore-scripts\`. Use \`npm ci --ignore-scripts\` to prevent third-party lifecycle scripts from executing on CI/release runners. ${MACOS_NODE_PTY_HINT}`,
     )
   }
   return count
@@ -1075,10 +1084,87 @@ jobs:
         run: |
           set -euo pipefail
           # npm ci in comment should not trigger
+          echo "Run npm ci"
+          echo npm ci
+          npm run ci
+          npm exec ci
+          npm --prefix ci install
           npm ci --ignore-scripts --no-audit && npm test
+          CI=true npm --prefix=. --ignore-scripts ci
+          npm -C clients/gui ci --ignore-scripts
 `
   assert.equal(
     validateWorkflowNpmCiIgnoreScripts('.github/workflows/guarded.yml', guardedWorkflow),
+    3,
+  )
+
+  const prefixedBareWorkflow = `
+name: Prefixed Bare
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install with prefix
+        run: CI=true npm --prefix=. ci
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmCiIgnoreScripts(
+        '.github/workflows/prefixed-bare.yml',
+        prefixedBareWorkflow,
+      ),
+    /without `--ignore-scripts`.*scripts\/fix-node-pty\.mjs/,
+  )
+
+  const compositeWorkflow = `
+name: Composite Node Setup
+on: push
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/setup-node
+`
+  const unguardedCompositeAction = `
+name: Set up Node
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+`
+  const guardedCompositeAction = `
+name: Set up Node
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: npm ci --ignore-scripts
+`
+  assert.throws(
+    () =>
+      validateWorkflowNpmCiIgnoreScripts(
+        '.github/workflows/composite.yml',
+        compositeWorkflow,
+        () => ({
+          actionPath: '.github/actions/setup-node/action.yml',
+          content: unguardedCompositeAction,
+        }),
+      ),
+    /\.github\/actions\/setup-node\/action\.yml.*without `--ignore-scripts`.*scripts\/fix-node-pty\.mjs/,
+  )
+  assert.equal(
+    validateWorkflowNpmCiIgnoreScripts(
+      '.github/workflows/composite.yml',
+      compositeWorkflow,
+      () => ({
+        actionPath: '.github/actions/setup-node/action.yml',
+        content: guardedCompositeAction,
+      }),
+    ),
     1,
   )
 })

@@ -93,9 +93,13 @@ npm run verify                                # 双端全量校验（format:chec
 node --test test/hub/hub.test.ts              # 运行单个测试文件
 node --test --test-name-pattern="xxx" test/hub/hub.test.ts  # 过滤单个用例
 npm run superagent -- <args>                  # 从源码直接运行 CLI
+actionlint                                    # 校验 GitHub Actions 工作流语法、表达式与内联 Shell（需本机安装 actionlint 与 shellcheck）
+sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit  # 校验 .githooks/pre-commit 的 POSIX sh 语法与 ShellCheck 规范
 ```
 
 > **Git Pre-commit 钩子（`.githooks/pre-commit`）**：运行 `npm install` 会自动执行 `prepare` 脚本（`scripts/setup-githooks.mjs`，在非 Git 目录中安全跳过）设置 `git config core.hooksPath .githooks`。提交时钩子通过 `git checkout-index` 仅校验暂存区（staged index）内容，不读取也不修改未暂存的工作区文件，未通过时阻断提交并提示本地修复命令。
+>
+> **`--ignore-scripts` 与 `node-pty` 规则**：若在 macOS 上使用 `npm ci --ignore-scripts` 或 `npm install --ignore-scripts`（会跳过根目录 `postinstall`），**必须**随后执行 `node scripts/fix-node-pty.mjs` 为 `node_modules/node-pty/prebuilds/darwin-*/spawn-helper` 赋予执行权限（详见 [`docs/postmortems/2026-12-30-node-pty-spawn-helper-mode.md`](docs/postmortems/2026-12-30-node-pty-spawn-helper-mode.md)）；如需本地 Git hooks，亦需补跑 `node scripts/setup-githooks.mjs`。
 
 ### GUI 客户端（`clients/gui/`，Flutter `3.47.9` / Dart `^3.13.7`）
 
@@ -118,9 +122,10 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 ### CI 自动化门禁（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）
 
-对 `master` 的每次 `pull_request` 和 `push` 都会并行运行后端、拆分的 GUI 检查以及按路径触发的 macOS 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
+对 `master` 的每次 `pull_request` 和 `push` 都会并行运行工作流与脚本静态检查、后端、拆分的 GUI 检查以及按路径触发的 macOS 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
-- **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
+- **`ci-lint`**（`ubuntu-latest`）：运行 `raven-actions/actionlint`（启用 `shellcheck`）校验 `.github/workflows/*.yml`（含本地复合 Action 引用）的语法、表达式与内联 Shell，并执行 `sh -n .githooks/pre-commit` 与 `shellcheck .githooks/pre-commit`（本地复现：`actionlint`、`sh -n .githooks/pre-commit && shellcheck .githooks/pre-commit`）
+- **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci --ignore-scripts` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`（权衡说明：`node-pty@1.1.0` 仅内置 `darwin-*`/`win32-*` 预编译产物，`--ignore-scripts` 会跳过其 Linux `node-gyp rebuild`，因此 Linux CI 上 `test/hub/terminal.test.ts` 的 `real node-pty smoke test` 会按 `available: false` 预期跳过，其余终端管理与诊断单测照常执行；若后续在 macOS Runner 上使用 `npm ci --ignore-scripts`，须补跑 `node scripts/fix-node-pty.mjs`）
 - **GUI 并行作业**（`ubuntu-latest`，默认工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 从根目录 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`、启用 `subosito/flutter-action` 内置缓存并执行 `flutter pub get --enforce-lockfile`）：
   - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
   - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
